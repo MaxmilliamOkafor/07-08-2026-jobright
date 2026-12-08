@@ -1241,6 +1241,48 @@
   } catch (_) {}
 
   try {
+    const _uaWkCache = new Map();
+    function uaWkNorm(x) { return String(x || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim(); }
+    function uaWkSlugs(job) {
+      const out = [];
+      const add = (v) => { v = String(v || '').toLowerCase().replace(/^-+|-+$/g, ''); if (v && /^[a-z0-9-]{2,60}$/.test(v) && !out.includes(v)) out.push(v); };
+      const name = uaWkNorm(job && job.company && job.company.title);
+      add(name.replace(/ /g, '-')); add(name.replace(/ /g, ''));
+      add(name.replace(/\b(ltd|limited|inc|llc|gmbh|plc|sa|bv|ag|group)\b/g, '').trim().replace(/ +/g, '-'));
+      try { add(new URL(job.company.website).hostname.replace(/^www\./, '').split('.')[0]); } catch (_) {}
+      try { const m = /\/jobs-at-([a-z0-9-]+)/i.exec(job.company.url || ''); if (m) add(m[1]); } catch (_) {}
+      return out.slice(0, 6);
+    }
+    async function uaResolveWorkable(id) {
+      if (!/^[A-Za-z0-9]{8,40}$/.test(id)) return { url: '', why: 'bad id' };
+      if (_uaWkCache.has(id)) return _uaWkCache.get(id);
+      const get = async (u) => { const r = await fetch(u, { credentials: 'omit' }); if (!r.ok) throw new Error(r.status + ' ' + u); return r.json(); };
+      let job;
+      try { job = await get('https://jobs.workable.com/api/v1/jobs/' + id); } catch (e) { return { url: '', why: 'board lookup failed' }; }
+      if (job && job.linkoutUrl && /^https:\/\//i.test(job.linkoutUrl)) { const r = { url: '', why: 'the job is applied for on the company site' }; _uaWkCache.set(id, r); return r; }
+      const title = uaWkNorm(job && job.title);
+      const city = uaWkNorm(job && job.location && job.location.city);
+      let res = { url: '', why: 'company page not found' };
+      for (const slug of uaWkSlugs(job)) {
+        let acct;
+        try { acct = await get('https://apply.workable.com/api/v1/widget/accounts/' + slug); } catch (_) { continue; }
+        if (uaWkNorm(acct && acct.name) !== uaWkNorm(job.company && job.company.title)) continue;
+        if (!(acct.jobs || []).length) { res = { url: '', why: 'the job is only on Workable\'s job board' }; continue; }
+        const same = (acct.jobs || []).filter((j) => uaWkNorm(j.title) === title);
+        const codes = [...new Set(same.map((j) => j.shortcode))];
+        let pick = codes.length === 1 ? codes[0] : '';
+        if (!pick && codes.length > 1 && city) {
+          const byCity = [...new Set(same.filter((j) => uaWkNorm(j.city) === city).map((j) => j.shortcode))];
+          if (byCity.length === 1) pick = byCity[0];
+        }
+        if (pick && /^[A-Z0-9]{6,16}$/i.test(pick)) { res = { url: 'https://apply.workable.com/j/' + pick + '/apply', why: '' }; break; }
+        res = { url: '', why: codes.length ? 'several matching jobs' : 'job not on the company page' };
+        break;
+      }
+      _uaWkCache.set(id, res);
+      return res;
+    }
+
     chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (!msg || typeof msg !== 'object') return;
 
@@ -1262,6 +1304,16 @@
          worker. Chrome cuts a background page's own timers to one a minute;
          a wait kept here and answered by message is on time. Only this
          extension's own tabs, top frame, and never longer than ten minutes. */
+      /* v17.85 — a jobs.workable.com board link → the company's own form on
+         apply.workable.com (no account needed there). Matched on the exact
+         title, then the city; anything less certain returns no url. */
+      if (msg.type === 'UA_WORKABLE_RESOLVE') {
+        if (!sender || sender.id !== chrome.runtime.id || !sender.tab) return;
+        uaResolveWorkable(String(msg.id || '')).then((r) => { try { sendResponse(r); } catch (_) {} },
+          (e) => { try { sendResponse({ url: '', why: String((e && e.message) || e) }); } catch (_) {} });
+        return true;
+      }
+
       if (msg.type === 'UA_CLOCK') {
         if (!sender || sender.id !== chrome.runtime.id || !sender.tab || typeof sender.tab.id !== 'number') return;
         const ms = Math.max(0, Math.min(Number(msg.ms) || 0, 600000));

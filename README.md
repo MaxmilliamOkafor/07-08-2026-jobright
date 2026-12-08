@@ -5701,3 +5701,78 @@ On 1.28.0, these pass:
 - the switch browser test, 18/18;
 - the leave-page test, 11/11;
 - the DOM units, 26/26, 4/4, 2/2 and 14/14.
+
+## v17.85 — audit: Workable, CSV import, answers, checkboxes, queue panel
+
+Found by running the queue on 30 offline mock forms (with a test profile and
+with the owner's real profile) and on live job pages with a test persona, where
+every request that would send an application was blocked.
+
+**Workable**
+- **False "done" fixed.** A `jobs.workable.com/view/…` link opens "Create an
+  account or log in", which asks for an email only. Its button was counted as
+  submitting the application, and the job was marked done with nothing sent.
+  An email-only sign-in page now counts as an account wall, like one with a
+  password box, so a press there is never a submission.
+- **Board links go to the company form.** The worker looks the job up on
+  Workable's board and on the company's Workable page, matching the exact title
+  (then the city when one title is posted in several cities), and opens
+  `apply.workable.com/j/<code>/apply`, which needs no account. On 15 live Dublin
+  board jobs, 9 matched; the other 6 are posted only on the board. Those are
+  skipped with the reason, and no account is created for them.
+- **Address.** Workable fills the address from the visitor's connection
+  ("Roubaix, France"). A value that is not your town, and that you did not
+  type, is replaced.
+- **Hidden city / postcode / country boxes left alone.** They are catchers for
+  the browser's own autofill (`aria-hidden`, no tab stop). Workable merges what
+  lands in them into the address, which ended up holding "Dublin, D02 X285,
+  Ireland" three times. They are now treated as bot traps whatever their
+  `autocomplete` value.
+- **CV attached.** Workable's CV box is `<input data-ui="resume">` with a
+  generated id and no CV wording. The CV finder now reads `data-ui` and
+  `data-qa`.
+- **Text-box questions.** Salary expectations, notice period and other known
+  questions asked in a textarea get their answer from your profile, not the
+  paragraph about your last job.
+- Live result on Civic (Structural Design Engineer, Dublin): board link →
+  company form, 9/9 required fields, CV attached, submit pressed (the send was
+  blocked by the test harness).
+
+**Answers**
+- **Post-employment and restrictive-covenant questions → "No".** "Are you bound
+  by a non-compete / non-solicit / post-employment restriction?" got the company
+  name, which matched no option, and the dropdown fell back to its first option,
+  "Yes" (live GitLab form). Also added to the Workday engine's sensitive list
+  and the Workday i18n patterns.
+- **Seeded prose loses to your profile.** Cover letter, why this company, tell
+  us about yourself, what makes you unique, anything else, and compensation
+  requirement are built from your profile first. Your own saved answer still
+  wins over both.
+- **Checkbox groups.** Boxes sharing a `name` are one question whatever their
+  number. On a live Lever form all ~35 language boxes were ticked; now only
+  English is.
+- **Location pickers.** Mocks now list Dublin, Ireland next to Dublin, Ohio and
+  other decoys; Ireland is picked on Ashby, Greenhouse and Lever.
+
+**CSV import**
+- Column-aware: the job link column is scored by its header and contents.
+  Company website, LinkedIn and profile columns are skipped. Excel's `sep=`
+  first line is handled. Title and company are carried into the queue.
+- A file with no header still gets the loose link scan.
+- Rows with no job link are reported as "N without a job link", with their
+  spreadsheet row numbers (up to 5), and a partial import is shown in amber.
+
+**Queue panel**
+- The company is shown under each job title.
+- Times under 10 seconds read "just now". Zero counters are dimmed.
+
+**SpeedyApply's "N required fields need you" box** is removed again when the
+page replaces `<body>` (it observes the whole document and re-checks every
+0.7 s).
+
+Tests: `tests/v1785.test.js` (21 checks), plus new checks in `fill.test.js`,
+`queue-panel.test.js` and `csv-parsers.test.js`. `tests/run.sh`: 2,918 checks,
+all passing. Mock forms with the real profile: all regular mocks submit.
+
+Not verified: the final send on any live site (blocked on purpose), and pages
+behind reCAPTCHA or hCaptcha (GitLab, Palantir).

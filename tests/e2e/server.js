@@ -25,4 +25,4 @@ https.createServer({ key: fs.readFileSync(path.join(certDir, 'key.pem')), cert: 
     res.writeHead(200, { 'content-type': 'application/atom+xml; charset=utf-8' }); return res.end(xml);
   }
   res.writeHead(200, { 'content-type': 'text/html' }); res.end(fs.readFileSync(f));
-}).listen(8443, '127.0.0.1');
+}).listen(Number(process.env.E2E_PORT || 8443), '127.0.0.1');

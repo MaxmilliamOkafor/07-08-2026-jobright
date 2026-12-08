@@ -25,7 +25,7 @@ const T0 = Date.now();
     channel: 'chromium',
     headless: true,
     args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`, '--no-proxy-server', '--ignore-certificate-errors',
-      `--host-resolver-rules=${[new URL(JOB_URL).hostname, ...(process.env.EXTRA_HOSTS || '').split(',').filter(Boolean)].map((h) => 'MAP ' + h + ' 127.0.0.1:8443').join(', ')}, MAP * ~NOTFOUND`],
+      `--host-resolver-rules=${[new URL(JOB_URL).hostname, ...(process.env.EXTRA_HOSTS || '').split(',').filter(Boolean)].map((h) => 'MAP ' + h + ' 127.0.0.1:' + (process.env.E2E_PORT || 8443)).join(', ')}, MAP * ~NOTFOUND`],
   });
   process.env.FIXTURE = FIXTURE; require('./server.js');
   let sw = ctx.serviceWorkers()[0];

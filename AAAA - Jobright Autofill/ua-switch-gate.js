@@ -143,11 +143,22 @@
   if (window.__uaNoSaStatus) return;
   window.__uaNoSaStatus = true;
   const zap = () => { try { const b = document.getElementById('sa-status'); if (b) b.remove(); } catch (_) {} };
+  /* v17.85 — live Greenhouse (job-boards.greenhouse.io) and other React/Remix
+     pages replace <body> and <head> when they hydrate. The observer was on the
+     old <body> and the style rule in the old <head>, so on those pages the box
+     came back ("6 required fields need you" over a form that was filled). Now
+     the observer follows <body> when it is replaced, and a light timer catches
+     anything that slips through. */
+  let watched = null, mo = null;
   const watch = () => {
     if (!document.body) return false;
     zap();
-    try { new MutationObserver(zap).observe(document.body, { childList: true }); } catch (_) {}
+    if (watched !== document.body) {
+      try { if (mo) mo.disconnect(); mo = new MutationObserver(zap); mo.observe(document.body, { childList: true }); watched = document.body; } catch (_) {}
+    }
     return true;
   };
   try { if (!watch()) document.addEventListener('DOMContentLoaded', watch, { once: true }); } catch (_) {}
+  try { new MutationObserver(watch).observe(document.documentElement, { childList: true }); } catch (_) {}
+  try { setInterval(watch, 700); } catch (_) {}
 })();

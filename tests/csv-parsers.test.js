@@ -23,9 +23,9 @@ function extract(src, names) {
 }
 
 const enh = fs.readFileSync(process.argv[2], 'utf8');
-const code = extract(enh, ['isSafeJobUrl', 'normalizeUrl', 'sniffDelimiter', 'parseCsvRows', 'urlFromCsvRow', 'parseCSV', 'parseBulkUrls']);
+const code = extract(enh, ['isSafeJobUrl', 'normalizeUrl', 'sniffDelimiter', 'parseCsvRows', 'urlFromCsvRow', 'csvHeaderMap', 'isNonJobUrl', 'parseCsvJobs', 'parseCSV', 'parseBulkUrls']);
 const ctx = {};
-new Function('exports', code + '\nObject.assign(exports,{isSafeJobUrl,normalizeUrl,sniffDelimiter,parseCsvRows,urlFromCsvRow,parseCSV,parseBulkUrls});')(ctx);
+new Function('exports', code + '\nObject.assign(exports,{isSafeJobUrl,normalizeUrl,sniffDelimiter,parseCsvRows,urlFromCsvRow,csvHeaderMap,isNonJobUrl,parseCsvJobs,parseCSV,parseBulkUrls});')(ctx);
 
 let pass = 0, fail = 0;
 const eq = (name, got, want) => {
@@ -67,6 +67,14 @@ eq('bare-url lines', ctx.parseCSV('https://a.com/1\nhttps://a.com/2\n'), ['https
 eq('dedupes equivalent urls', ctx.parseCSV('https://a.com/1/\nhttps://a.com/1#x\n'), ['https://a.com/1']);
 eq('drops javascript row', ctx.parseCSV('url\njavascript:alert(1)\nhttps://a.com/1'), ['https://a.com/1']);
 eq('empty input', ctx.parseCSV(''), []);
+
+console.log('v17.85: sidebar import reads the job column');
+eq('company columns ignored', ctx.parseCSV('Company,Company Website,Job Title,Job URL\nAcme,https://acme.com,Eng,https://jobs.lever.co/acme/1\nBeta,https://beta.io,PM,'), ['https://jobs.lever.co/acme/1']);
+eq('Job URL before Company URL', ctx.parseCSV('Job URL,Company URL\nhttps://jobs.lever.co/acme/1,https://acme.com'), ['https://jobs.lever.co/acme/1']);
+eq('rows carry title + company', ctx.parseCsvJobs('Job Title,Company,Link\nEng,Acme,https://a.com/j/1').jobs, [{ url: 'https://a.com/j/1', title: 'Eng', company: 'Acme' }]);
+eq('header detected (no loose scan)', ctx.parseCsvJobs('Job Title,Company,Link\nEng,Acme,https://a.com/j/1').hasHeader, true);
+eq('plain list has no header', ctx.parseCsvJobs('https://a.com/1\nhttps://a.com/2').hasHeader, false);
+eq('sep= line', ctx.parseCSV('sep=;\nurl;title\nhttps://a.com/1;X'), ['https://a.com/1']);
 
 console.log('parseBulkUrls (loose paste)');
 eq('newline list', ctx.parseBulkUrls('https://a.com/1\nhttps://a.com/2'), ['https://a.com/1', 'https://a.com/2']);

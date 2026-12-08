@@ -1162,6 +1162,11 @@ eq('a signature box wants the applicant\'s name typed in',
 eq('an upload-a-signature-image field is NOT typed into',
   /&& !\/upload\|image\|file\/\.test\(l\)/.test(guessSrc), true);
 eq('a "today\'s date" box is recognised', /today\.\?s date\|date signed\|signature date/.test(guessSrc), true);
+eq('v17.85: a restriction question naming your employer is answered No before the company rule',
+  guessSrc.indexOf("post.?employment|employment agreements?|non.?compet") > 0 &&
+  guessSrc.indexOf("post.?employment|employment agreements?|non.?compet") < guessSrc.indexOf('/company|employer|current.?company/.test(l)'), true);
+eq('v17.85: a Yes/No question mentioning a company never gets the company name',
+  /\/company\|employer\|current\.\?company\/\.test\(l\) && !looksLikeYesNoQuestion\(label\)/.test(guessSrc), true);
 
 const today = new Date();
 const p2 = (n) => String(n).padStart(2, '0');
@@ -2742,6 +2747,12 @@ console.log('v17.4 — the answer bank, native radios, the form\'s own error mes
   eq('a seed matching 2 of its 3 words is not used (the decider answers instead)', match('Have you previously worked for Acme?'), '');
   const withMine = mk([...SEED, { keywords: ['previously', 'worked', 'acme'], response: 'Yes', manual: true }]);
   eq('your own entry still matches', withMine('Have you previously worked for Acme?'), 'Yes');
+  // v17.85: the seeded prose never beats the profile-built letter / why / about.
+  eq('v17.85: the seeded cover letter is not used', match('Cover Letter'), '');
+  eq('v17.85: the seeded "tell us about yourself" is not used', match('Tell us about yourself'), '');
+  eq('v17.85: the seeded "why do you want to work here" is not used', match('Why do you want to work here?'), '');
+  const myLetter = mk([...SEED, { keywords: ['cover', 'letter'], response: 'My own letter text.', manual: true }]);
+  eq('v17.85: a letter you saved yourself still wins', myLetter('Cover Letter'), 'My own letter text.');
 
   // 2. A sentence cannot be squeezed onto a yes/no knockout.
   eq('a saved sentence on a sponsorship knockout is dropped',
@@ -3061,6 +3072,10 @@ console.log('v17.14: react-select answers, knockouts, dates, popups, Workday ove
 
   eq('"Have you ever interviewed at Anthropic before?" → no', koCtx.decide('have you ever interviewed at anthropic before?'), 'no');
   eq('"Have you previously interviewed with us?" → no', koCtx.decide('have you previously interviewed with us?'), 'no');
+  // v17.85, from a live GitLab Greenhouse form.
+  eq('v17.85: post-employment restrictions → no', koCtx.decide('are you subject to any employment agreements and/or post-employment restrictions with your current employer or a past employer?'), 'no');
+  eq('v17.85: non-solicitation agreement → no', koCtx.decide('are you bound by a non-solicitation agreement?'), 'no');
+  eq('v17.85: "authorized to work" still yes', koCtx.decide('are you legally authorized to work in ireland?'), 'yes');
 
   // A start date that has passed is moved forward; words and future dates are kept.
   const fd = {};
@@ -3975,7 +3990,8 @@ console.log('v17.39: Workday = SpeedyApply only; this extension signs in / creat
   eq('errors SpeedyApply left fail the job only when nobody is answering them', /Date\.now\(\) - errorsSince > STUCK_MS && quiet > 30000/.test(sa), true);
   eq('SpeedyApply add-on\'s "N required fields need you" box is hidden', /st\.textContent = '#sa-status\{display:none!important\}';/.test(src), true);
   { const gate = fs.readFileSync(path.join(path.dirname(process.argv[2]), 'ua-switch-gate.js'), 'utf8');
-    eq('…and removed whenever it is added, even on sites that rebuild <head>', /getElementById\('sa-status'\); if \(b\) b\.remove\(\);/.test(gate) && /new MutationObserver\(zap\)\.observe\(document\.body, \{ childList: true \}\)/.test(gate), true); }
+    eq('…and removed whenever it is added, even on sites that rebuild <head>', /getElementById\('sa-status'\); if \(b\) b\.remove\(\);/.test(gate) && /mo = new MutationObserver\(zap\); mo\.observe\(document\.body, \{ childList: true \}\)/.test(gate), true);
+    eq('v17.85: …and after the page replaces <body> (live Greenhouse)', /observe\(document\.documentElement, \{ childList: true \}\)/.test(gate) && /watched !== document\.body/.test(gate) && /setInterval\(watch, 700\)/.test(gate), true); }
   eq('…but never on a step showing errors (that would only re-validate an empty field)', sa.indexOf('} else if (wdPageErrors()) {') < sa.indexOf('} else if (quiet > STILL_MS && pressed < 3) {'), true);
 }
 

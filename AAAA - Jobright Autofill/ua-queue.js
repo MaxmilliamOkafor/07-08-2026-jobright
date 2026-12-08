@@ -35,6 +35,7 @@
   function fmtTs(ts) {
     if (!ts) return '—';
     const d = Date.now() - ts;
+    if (d < 10000) return 'just now';
     if (d < 60000) return Math.round(d / 1000) + 's ago';
     if (d < 3600000) return Math.round(d / 60000) + 'm ago';
     if (d < 86400000) return Math.round(d / 3600000) + 'h ago';
@@ -137,37 +138,82 @@
 
   /* Pull the job URL out of a row however it was written: a dedicated column, a
      bare URL in any cell, a markdown/HTML link, or a hostname without a scheme. */
-  function urlFromRow(row, urlIdx) {
-    const cells = urlIdx != null && row[urlIdx] != null ? [row[urlIdx], ...row] : row;
-    for (const raw of cells) {
-      const cell = String(raw == null ? '' : raw).trim();
+  function urlFromRow(row, urlIdx, skip) {
+    // The posting column first, as written. Then any other cell, except the
+    // company/profile columns and links that are plainly not a posting.
+    if (urlIdx != null && row[urlIdx] != null) {
+      const cell = String(row[urlIdx]).trim();
+      const m = cell.match(/https?:\/\/[^\s,"'<>)\]]+/i);
+      const u = m ? normUrl(m[0]) : normUrl(cell);
+      if (u && /^https?:\/\/[^/]+\./i.test(u)) return u;
+    }
+    for (let i = 0; i < row.length; i++) {
+      if (i === urlIdx || (skip && skip.includes(i))) continue;
+      const cell = String(row[i] == null ? '' : row[i]).trim();
       if (!cell) continue;
       const m = cell.match(/https?:\/\/[^\s,"'<>)\]]+/i);
-      if (m) { const u = normUrl(m[0]); if (u) return u; }
-      const u = normUrl(cell);
-      if (u && /^https?:\/\/[^/]+\./i.test(u)) return u;
+      let u = m ? normUrl(m[0]) : '';
+      if (!u) { u = normUrl(cell); if (!(u && /^https?:\/\/[^/]+\./i.test(u))) u = ''; }
+      if (u && !isNonJobUrl(u)) return u;
     }
     return '';
   }
+  /* v17.85 — which column holds the job. A real export usually has more than one
+     link per row: the posting, the company website, the company's LinkedIn page.
+     The last header that said "url" used to win ("Job URL, Company URL" queued the
+     company's homepage), and the sidebar took the first link in the row. Now the
+     posting column is scored, company/profile columns are never read for the job
+     link, and a link that is plainly not a posting (a bare homepage, a LinkedIn
+     company or person page, a search page) is skipped when a row is scanned. */
+  function csvHeaderMap(cells) {
+    const map = { url: null, title: null, company: null, skip: [], hasHeader: false };
+    let best = 0;
+    (cells || []).forEach((raw, i) => {
+      const c = String(raw == null ? '' : raw).trim().toLowerCase();
+      if (!c || /^https?:/i.test(c) || /^[\w-]+(\.[\w-]+)+\//.test(c)) return;
+      const jobWord = /\b(job|jobs|apply|application|posting|vacancy|listing|position|role|opening)\b/.test(c);
+      const notJob = !jobWord && /\b(company|companies|employer|organi[sz]ation|website|homepage|home page|domain|logo|linkedin|glassdoor|crunchbase|twitter|facebook|instagram|profile|recruiter|hiring manager|contact|email|e-mail|avatar|image|photo|source)\b/.test(c);
+      if (notJob) map.skip.push(i);
+      if (/\b(url|urls|link|links|href|apply)\b/.test(c) || /^(job|posting|listing)$/.test(c)) {
+        map.hasHeader = true;
+        if (!notJob) { const s = 1 + (jobWord ? 2 : 0); if (s > best) { best = s; map.url = i; } }
+        return;
+      }
+      if (map.title == null && /\b(title|position|role)\b/.test(c) && !/\b(id|level|type|category|function|department|company|count|number|status|date|seniority)\b/.test(c)) { map.title = i; map.hasHeader = true; return; }
+      if (map.company == null && /\b(company|employer|organi[sz]ation)\b/.test(c) && !/\b(url|link|website|linkedin|size|industry|id|logo|type|location|domain|description|rating|stage|funding|headcount|employees|sector|hq)\b/.test(c)) { map.company = i; map.hasHeader = true; return; }
+      if (/^(status|date|location|salary|notes?|source|applied|date applied|posted|description|seniority|level|type|remote)$/.test(c)) map.hasHeader = true;
+    });
+    return map;
+  }
+  function isNonJobUrl(u) {
+    let x;
+    try { x = new URL(u); } catch (_) { return true; }
+    const host = x.hostname.toLowerCase().replace(/^www\./, '');
+    const path = x.pathname.replace(/\/+$/, '');
+    if (!path && !x.search) return true;                                   // a bare homepage
+    if (/(^|\.)linkedin\.com$/.test(host) && /^\/(company|in|school|pub|feed|showcase|groups|posts)(\/|$)/i.test(path)) return true;
+    if (/(^|\.)(google|bing|duckduckgo|yahoo)\.[a-z.]+$/.test(host) && /^\/(search|html)?$/i.test(path)) return true;
+    if (/(^|\.)(crunchbase\.com|twitter\.com|x\.com|facebook\.com|instagram\.com|youtube\.com|tiktok\.com|github\.com)$/.test(host)) return true;
+    if (/(^|\.)glassdoor\.[a-z.]+$/.test(host) && /\/(Overview|Reviews|Salary|Salaries|Interview)\b/i.test(path)) return true;
+    return false;
+  }
+
 
   async function importText(text, sourceName) {
     text = String(text || '').replace(/^﻿/, '');   // strip BOM
     if (!text.trim()) return log('Nothing to import', 'err');
-    const rows = parseCsv(text, sniffDelimiter(text));
+    // Excel's "sep=;" first line names the delimiter; it is not a row.
+    const sep = /^sep=(.)\r?\n/i.exec(text);
+    if (sep) text = text.slice(sep[0].length);
+    const rows = parseCsv(text, sep ? sep[1] : sniffDelimiter(text));
     if (!rows.length) return log('CSV is empty', 'err');
 
-    const first = rows[0].map((c) => c.trim().toLowerCase());
-    const map = {};
-    let hasHeader = false;
-    first.forEach((c, i) => {
-      if (/^https?:/i.test(c)) return;                       // a URL is data, not a header
-      if (/\b(url|link|href|job.?url|application.?url|apply)\b/.test(c)) { map.url = i; hasHeader = true; }
-      else if (/\b(title|position|role|job.?title)\b/.test(c)) { map.title = i; hasHeader = true; }
-      else if (/\b(company|employer|organi[sz]ation)\b/.test(c)) { map.company = i; hasHeader = true; }
-    });
+    const map = csvHeaderMap(rows[0]);
+    let hasHeader = map.hasHeader;
     // A header row with no recognised URL column still gets skipped as long as
     // it clearly isn't data (no URL anywhere in it).
     if (!hasHeader && !urlFromRow(rows[0]) && rows.length > 1) hasHeader = true;
+    if (!hasHeader) map.skip = [];
 
     const applied = new Set(history.filter((h) => h.status === 'applied').map((h) => jobIdentity(h.url)));
     const skipApplied = $('optSkip').checked;
@@ -175,9 +221,19 @@
     const additions = [];
     let dupes = 0, bad = 0, alreadyApplied = 0;
 
-    for (const r of (hasHeader ? rows.slice(1) : rows)) {
-      const url = urlFromRow(r, map.url);
-      if (!url || !isSafeUrl(url)) { bad++; continue; }
+    const badRows = [];
+    const body = hasHeader ? rows.slice(1) : rows;
+    for (let ri = 0; ri < body.length; ri++) {
+      const r = body[ri];
+      const url = urlFromRow(r, map.url, map.skip);
+      if (!url || !isSafeUrl(url)) {
+        bad++;
+        // The spreadsheet's own row number (header = row 1), so it can be found and fixed.
+        const n = ri + (hasHeader ? 2 : 1);
+        const label = ((map.title != null && r[map.title]) || (map.company != null && r[map.company]) || '').trim();
+        if (badRows.length < 5) badRows.push('row ' + n + (label ? ' (' + label.slice(0, 40) + ')' : ''));
+        continue;
+      }
       const ident = jobIdentity(url);
       if (have.has(ident)) { dupes++; continue; }
       if (skipApplied && applied.has(ident)) { alreadyApplied++; continue; }
@@ -202,8 +258,9 @@
     const parts = [`${additions.length} added`];
     if (dupes) parts.push(`${dupes} duplicate${dupes === 1 ? '' : 's'}`);
     if (alreadyApplied) parts.push(`${alreadyApplied} already applied`);
-    if (bad) parts.push(`${bad} invalid`);
-    log(`${sourceName ? sourceName + ': ' : 'Import: '}${parts.join(', ')}`, additions.length ? 'ok' : 'err');
+    if (bad) parts.push(`${bad} without a job link`);
+    log(`${sourceName ? sourceName + ': ' : 'Import: '}${parts.join(', ')}`, !additions.length ? 'err' : bad ? 'warn' : 'ok');
+    if (badRows.length) log(`Not added — no job link in ${badRows.join(', ')}${bad > badRows.length ? ` and ${bad - badRows.length} more` : ''}`, 'warn');
   }
 
   /* Every failure with its reason, grouped and counted, as plain text.
@@ -369,8 +426,16 @@
       b.textContent = String(n);
       d.appendChild(b);
       d.appendChild(document.createTextNode(label));
+      if (!n && key !== 'all') d.classList.add('zero');
       statsEl.appendChild(d);
     }
+
+    // Buttons with nothing to act on are disabled, not silently a no-op.
+    const nFail = c.failed + c.timeout;
+    if ($('btnRetry')) $('btnRetry').disabled = !nFail;
+    if ($('btnCopyFails')) $('btnCopyFails').disabled = !(nFail + c.skipped);
+    if ($('btnClearDone')) $('btnClearDone').disabled = !c.done;
+    if ($('btnClearAll')) $('btnClearAll').disabled = !c.all;
 
     const doneish = c.done + c.failed + c.timeout + c.skipped;
     const pw = $('progressWrap');
@@ -439,6 +504,13 @@
       a.title = j.url;
       if (isSafeUrl(j.url)) { a.href = j.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; }
       tdJ.appendChild(a);
+      // v17.85 — which employer: "ML Engineer" alone does not say which job it is.
+      if (j.companyName) {
+        const co = document.createElement('span');
+        co.className = 'co-txt';
+        co.textContent = j.companyName;
+        tdJ.appendChild(co);
+      }
       if (j.status === 'applying' && j.stage) {
         const st = document.createElement('span');
         st.className = 'stage-txt';

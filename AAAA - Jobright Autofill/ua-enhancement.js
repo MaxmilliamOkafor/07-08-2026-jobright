@@ -1738,7 +1738,16 @@
     // (e.g. a "yourname.org" website hint) and stuff the company name into them.
     // "References (Name, Company, and Contact Info)" is not your employer: it got "Meta".
     if (/\b(references?|referees?)\b/.test(l) && !/number|phone|email/.test(l)) return 'Available upon request';
-    if (/company|employer|current.?company/.test(l)) return p.current_company || p.company || '';
+    /* v17.85 — a restriction question that names your employer is still a
+       restriction question. "Are you subject to any employment agreements and/or
+       post-employment restrictions with your current employer…?" was answered
+       with your company's name here; no option matched it and the dropdown fell
+       back to its first option, Yes (live GitLab form). The No rule further down
+       never ran. */
+    if (/post.?employment|employment agreements?|non.?compet|non.?solicit|restrictive.?covenant/.test(l)) return 'No';
+    // A Yes/No question that mentions a company ("Have you previously worked for
+    // this company?") is not asking for its name: the rules below answer it.
+    if (/company|employer|current.?company/.test(l) && !looksLikeYesNoQuestion(label)) return p.current_company || p.company || '';
     // CRITICAL: these were \bfrom\b / \bto\b — matching the word "from"/"to" ANYWHERE
     // in a label, which fired on completely unrelated questions like "Are you willing
     // TO relocate?" (turning a Yes/No question into a wrong end-date value) before the
@@ -2115,7 +2124,14 @@
      outrank the real value, so these seeds are not consulted at all; the profile
      (and its defaults) answer these questions. "visa status" is here too: it is
      a knockout, and the knockout decider answers it. */
-  const SEED_PROFILE_OWNED_RE = /^(current location|desired salary|expected salary|salary expectation|minimum salary|current salary|hourly rate|notice period|days notice required|highest degree|education level|field study|major|gpa|professional certifications|visa status)$/;
+  const SEED_PROFILE_OWNED_RE = /^(current location|desired salary|expected salary|salary expectation|minimum salary|current salary|hourly rate|notice period|days notice required|highest degree|education level|field study|major|gpa|professional certifications|visa status|compensation requirement|cover letter|why interested role|why want work here|tell about yourself|what makes unique candidate|anything else share)$/;
+  /* v17.85 — prose the PROFILE writes. The seeded cover letter ("I am excited to
+     apply for this role… meaningful impact from day one") matched "Cover Letter"
+     word for word, so it beat the letter built from your profile (v17.77) on
+     every form; the seeded "Why…?" and "Tell us about yourself" did the same.
+     A seed for these is never consulted: your own text, or the profile-built
+     answer, is used. An answer you saved yourself still wins. (The prose
+     entries are at the end of SEED_PROFILE_OWNED_RE above.) */
 
   function addSavedResponse(keywords, response, manual) {
     if (!keywords || !keywords.length || !response) return;
@@ -2411,7 +2427,7 @@
        strong phrase ("visa", "right to work", "citizenship") needs no such help. */
     if (!strong && !/\b(work|working|worked|employ\w*|job|jobs|role|position|hire[dsr]?|career|country|nationality)\b/.test(q)) return null;
     // And never hijack a different knockout that happens to share the vocabulary.
-    if (/\b(criminal|convict\w*|felony|misdemean\w*|debarr\w*|excluded by|non.?compete|restrictive covenant|terminated|dismissed|discharged|disciplin\w*|pending charges|drug (test|screen)|background check)\b/.test(q)) return null;
+    if (/\b(criminal|convict\w*|felony|misdemean\w*|debarr\w*|excluded by|non.?compete|non.?solicit\w*|post.?employment|employment agreements?|restrictive covenant|terminated|dismissed|discharged|disciplin\w*|pending charges|drug (test|screen)|background check)\b/.test(q)) return null;
     /* "Do you have any restrictions on your right to work in the UK?" has no
        sponsorship word in it, so it fell straight through to the plain
        eligibility answer — Yes — which tells the employer you ARE restricted.
@@ -2614,6 +2630,10 @@
       // worked for Acme before?", "previously been employed by Acme?".
       /have you (ever )?(previously )?worked (for|at) (?!an? |any )[^?]*\bbefore\b/, /(previously|ever) been employed (by|at|with)/,
       /criminal|convicted|felony|misdemeanor/, /non.?compete|restrictive.*covenant/,
+      // v17.85 — "Are you subject to any employment agreements and/or
+      // post-employment restrictions with your current employer…?" got Yes on a
+      // live GitLab form (it has "employment" in it, a yes-word elsewhere).
+      /post.?employment/, /non.?solicit/, /(subject to|bound by)\b[^?]{0,40}\b(agreements?|restrictions?|covenants?)\b/,
       /conflict.*interest/, /(family|relative).*work/, /ever.*(work|employ).*(for|with).*(us|this|company)/,
       /pending.*charges/, /terminated|fired|dismissed|discharged/, /debarred/
     ];
@@ -3952,8 +3972,14 @@
     let peers = [];
     try {
       const name = el.getAttribute && el.getAttribute('name');
-      if (name) peers = deepAll(`input[type=checkbox][name="${CSS.escape(name)}"]`, 40).filter(isVisible);
+      if (name) peers = deepAll(`input[type=checkbox][name="${CSS.escape(name)}"]`, 120).filter(isVisible);
     } catch (_) {}
+    /* v17.85 — boxes that share one name ARE one question, however many options
+       it has. Lever's "Which languages do you speak?" has ~35, past the cap
+       below, so each box was taken for a separate required declaration and all
+       35 were ticked on a live Palantir form. The cap is for the container
+       guess only, where 40 boxes means the whole form was matched. */
+    if (peers.length >= 2) return peers;
     if (peers.length < 2) {
       let container = null;
       try { container = el.closest('fieldset,[role=group],.question,[class*="question" i],.form-group,.field,[class*="field" i],li'); } catch (_) {}
@@ -4468,8 +4494,13 @@
       if (TRAP_FIELD_RE.test(corpus)) return true;
       // The classic shape: kept out of reach of people on purpose — no tab stop,
       // hidden from assistive tech, and not something the form says is required.
+      /* v17.85 — autocomplete="off" is no longer required for this. Workable's
+         form carries hidden city / postcode / country catchers of exactly this
+         shape (for the browser's own autofill), and merges whatever lands in
+         them into the address: "Dublin, D02 X285, Ireland" was appended to the
+         address three times over. */
       if (el.getAttribute('tabindex') === '-1' && el.getAttribute('aria-hidden') === 'true' && !el.required &&
-          el.getAttribute('autocomplete') === 'off') return true;
+          el.tagName !== 'SELECT') return true;
     } catch (_) {}
     return false;
   }
@@ -5026,8 +5057,13 @@
     const all = deepAll('input[type="file"]', 60);
     const found = all.filter((el) => {
       if (isCoverLetterSlot(el)) return false;
+      /* v17.85 — data-ui / data-qa too: Workable's CV box is <input data-ui="resume">
+         with a generated id and a label that reads "SVGs not supported by this
+         browser". Nothing else on it says CV, so no CV field was found and the
+         required file stayed empty. */
       const hay = [el.name, el.id, el.accept, el.getAttribute('aria-label'),
-        el.getAttribute('data-automation-id'), el.getAttribute('data-testid'), getLabel(el)].join(' ');
+        el.getAttribute('data-automation-id'), el.getAttribute('data-testid'),
+        el.getAttribute('data-ui'), el.getAttribute('data-qa'), getLabel(el)].join(' ');
       if (RESUME_FIELD_RE.test(hay)) return true;
       // An unlabelled file input inside an upload area still counts.
       try { return !!el.closest('[class*="upload" i],[class*="dropzone" i],[class*="attach" i],[class*="resume" i],[class*="file" i]'); }
@@ -6096,26 +6132,86 @@
   }
   // Pull the job URL out of a row however it was written: its own column, a bare URL
   // in any cell, a link with surrounding punctuation, or a hostname with no scheme.
-  function urlFromCsvRow(row) {
-    for (const raw of row) {
-      const cell = String(raw == null ? '' : raw).trim();
+  function urlFromCsvRow(row, urlIdx, skip) {
+    if (urlIdx != null && row[urlIdx] != null) {
+      const cell = String(row[urlIdx]).trim();
+      const m = cell.match(/https?:\/\/[^\s,"'<>)\]]+/i);
+      const u = m ? normalizeUrl(m[0]) : normalizeUrl(cell);
+      if (u && /^https?:\/\/[^/]+\./i.test(u)) return u;
+    }
+    for (let i = 0; i < row.length; i++) {
+      if (i === urlIdx || (skip && skip.includes(i))) continue;
+      const cell = String(row[i] == null ? '' : row[i]).trim();
       if (!cell) continue;
       const m = cell.match(/https?:\/\/[^\s,"'<>)\]]+/i);
-      if (m) { const u = normalizeUrl(m[0]); if (u) return u; }
-      const u = normalizeUrl(cell);
-      if (u && /^https?:\/\/[^/]+\./i.test(u)) return u;
+      let u = m ? normalizeUrl(m[0]) : '';
+      if (!u) { u = normalizeUrl(cell); if (!(u && /^https?:\/\/[^/]+\./i.test(u))) u = ''; }
+      if (u && !isNonJobUrl(u)) return u;
     }
     return '';
   }
-  function parseCSV(t) {
-    const text = String(t || '').replace(/^﻿/, '');   // strip Excel's BOM
-    const rows = parseCsvRows(text, sniffDelimiter(text));
-    const out = [];
-    for (const r of rows) {
-      const u = urlFromCsvRow(r);
-      if (u && isSafeJobUrl(u) && !out.includes(u)) out.push(u);
+  /* v17.85 — which column holds the job. A real export usually has more than one
+     link per row: the posting, the company website, the company's LinkedIn page.
+     The last header that said "url" used to win ("Job URL, Company URL" queued the
+     company's homepage), and the sidebar took the first link in the row. Now the
+     posting column is scored, company/profile columns are never read for the job
+     link, and a link that is plainly not a posting (a bare homepage, a LinkedIn
+     company or person page, a search page) is skipped when a row is scanned. */
+  function csvHeaderMap(cells) {
+    const map = { url: null, title: null, company: null, skip: [], hasHeader: false };
+    let best = 0;
+    (cells || []).forEach((raw, i) => {
+      const c = String(raw == null ? '' : raw).trim().toLowerCase();
+      if (!c || /^https?:/i.test(c) || /^[\w-]+(\.[\w-]+)+\//.test(c)) return;
+      const jobWord = /\b(job|jobs|apply|application|posting|vacancy|listing|position|role|opening)\b/.test(c);
+      const notJob = !jobWord && /\b(company|companies|employer|organi[sz]ation|website|homepage|home page|domain|logo|linkedin|glassdoor|crunchbase|twitter|facebook|instagram|profile|recruiter|hiring manager|contact|email|e-mail|avatar|image|photo|source)\b/.test(c);
+      if (notJob) map.skip.push(i);
+      if (/\b(url|urls|link|links|href|apply)\b/.test(c) || /^(job|posting|listing)$/.test(c)) {
+        map.hasHeader = true;
+        if (!notJob) { const s = 1 + (jobWord ? 2 : 0); if (s > best) { best = s; map.url = i; } }
+        return;
+      }
+      if (map.title == null && /\b(title|position|role)\b/.test(c) && !/\b(id|level|type|category|function|department|company|count|number|status|date|seniority)\b/.test(c)) { map.title = i; map.hasHeader = true; return; }
+      if (map.company == null && /\b(company|employer|organi[sz]ation)\b/.test(c) && !/\b(url|link|website|linkedin|size|industry|id|logo|type|location|domain|description|rating|stage|funding|headcount|employees|sector|hq)\b/.test(c)) { map.company = i; map.hasHeader = true; return; }
+      if (/^(status|date|location|salary|notes?|source|applied|date applied|posted|description|seniority|level|type|remote)$/.test(c)) map.hasHeader = true;
+    });
+    return map;
+  }
+  function isNonJobUrl(u) {
+    let x;
+    try { x = new URL(u); } catch (_) { return true; }
+    const host = x.hostname.toLowerCase().replace(/^www\./, '');
+    const path = x.pathname.replace(/\/+$/, '');
+    if (!path && !x.search) return true;                                   // a bare homepage
+    if (/(^|\.)linkedin\.com$/.test(host) && /^\/(company|in|school|pub|feed|showcase|groups|posts)(\/|$)/i.test(path)) return true;
+    if (/(^|\.)(google|bing|duckduckgo|yahoo)\.[a-z.]+$/.test(host) && /^\/(search|html)?$/i.test(path)) return true;
+    if (/(^|\.)(crunchbase\.com|twitter\.com|x\.com|facebook\.com|instagram\.com|youtube\.com|tiktok\.com|github\.com)$/.test(host)) return true;
+    if (/(^|\.)glassdoor\.[a-z.]+$/.test(host) && /\/(Overview|Reviews|Salary|Salaries|Interview)\b/i.test(path)) return true;
+    return false;
+  }
+  /* parseCSV(t) -> job URLs. parseCSV.rows(t) -> [{url,title,company}] and
+     whether the file had a header (a real export, so no loose link scan). */
+  function parseCsvJobs(t) {
+    let text = String(t || '').replace(/^﻿/, '');   // strip Excel's BOM
+    const sep = /^sep=(.)\r?\n/i.exec(text);
+    if (sep) text = text.slice(sep[0].length);
+    const rows = parseCsvRows(text, sep ? sep[1] : sniffDelimiter(text));
+    const out = [], seen = new Set();
+    if (!rows.length) return { jobs: out, hasHeader: false };
+    const map = csvHeaderMap(rows[0]);
+    let hasHeader = map.hasHeader;
+    if (!hasHeader && !urlFromCsvRow(rows[0]) && rows.length > 1) hasHeader = true;
+    if (!hasHeader) map.skip = [];
+    for (const r of (hasHeader ? rows.slice(1) : rows)) {
+      const u = urlFromCsvRow(r, map.url, map.skip);
+      if (!u || !isSafeJobUrl(u) || seen.has(u)) continue;
+      seen.add(u);
+      out.push({ url: u, title: map.title != null ? String(r[map.title] || '').trim() : '', company: map.company != null ? String(r[map.company] || '').trim() : '' });
     }
-    return out;
+    return { jobs: out, hasHeader };
+  }
+  function parseCSV(t) {
+    return parseCsvJobs(t).jobs.map(j => j.url);
   }
 
   // ===================== ATS =====================
@@ -6792,7 +6888,11 @@
   function onAuthWallOnly() {
     try {
       if (isWorkday() && workdayOnAccountWall()) return true;
-      return deepAll('input[type=password]', 6).some(isVisible) && !hasApplicationForm();
+      if (deepAll('input[type=password]', 6).some(isVisible) && !hasApplicationForm()) return true;
+      /* v17.85 — an email-only wall. Workable's job board (jobs.workable.com/login)
+         asks for an email and nothing else; its button was counted as submitting
+         the application and the job was marked done. */
+      return looksLikeAuthPage();
     } catch (_) { return false; }
   }
   function markSubmitAttempt() {
@@ -11119,7 +11219,50 @@
   // why the checklist stayed empty), THEN commit required fields and click "Submit
   // application". No re-scanning loops of our own — the outer multiPageLoop handles any
   // second page.
+  /* v17.85 — jobs.workable.com is Workable's own job board. Its Apply button
+     opens "Create an account or log in", an email-link sign-in nothing can
+     finish unattended. The same job sits on the company's Workable page
+     (apply.workable.com/j/<code>), whose form needs no account, so the job is
+     sent there. The worker looks it up; without a sure match the job is
+     skipped with the reason, never filled on the sign-in page. */
+  const WK_BOARD_WALL = "Workable's job board asks for an account, and this job's company form could not be found";
+  function workableBoardViewId(href) {
+    const m = /^https:\/\/jobs\.workable\.com\/view\/([A-Za-z0-9]{8,})/i.exec(String(href || ''));
+    return m ? m[1] : '';
+  }
+  async function workableBoardRedirect() {
+    const id = workableBoardViewId(location.href);
+    if (!id) return false;
+    let res = null;
+    try {
+      res = await new Promise((resolve) => {
+        try {
+          chrome.runtime.sendMessage({ type: 'UA_WORKABLE_RESOLVE', id }, (r) => { void chrome.runtime.lastError; resolve(r || null); });
+        } catch (_) { resolve(null); }
+        setTimeout(() => resolve(null), 15000);
+      });
+    } catch (_) {}
+    if (res && res.url && /^https:\/\/apply\.workable\.com\//i.test(res.url)) {
+      LOG('Workable job board: opening the company form instead (' + res.url + ')');
+      noteProgress('opening the company form');
+      location.replace(res.url);
+      return true;
+    }
+    LOG('Workable job board: no company form found (' + ((res && res.why) || 'no answer') + ')');
+    return false;
+  }
+  function onWorkableBoardWall() {
+    return /^jobs\.workable\.com$/i.test(location.hostname) && looksLikeAuthPage();
+  }
+
   async function workableAutomation() {
+    if (_authDeadEnd) return;
+    if (await workableBoardRedirect()) return;
+    if (onWorkableBoardWall()) {
+      _authDeadEnd = WK_BOARD_WALL; _authSkip = true;
+      LOG('Workable job board sign-in page — not filling it: ' + WK_BOARD_WALL);
+      return;
+    }
     LOG('Workable automation starting...');
     const p = await getProfile();
     await loadAnswerBank();
@@ -11157,7 +11300,15 @@
         // deepAll, not $: a Workable embed and several of its own widgets sit
         // behind a boundary document.querySelector does not cross.
         const el = deepAll(sel.trim(), 4).filter(isVisible)[0];
-        if (el && !(el.value || '').trim()) { el.focus({ preventScroll: true }); nativeSet(el, val); await sleep(70); break; }
+        /* v17.85 — Workable fills the address from the visitor's IP ("Roubaix,
+           France" from a server in France). A value there that is not your town,
+           and that you did not type, is replaced. */
+        const ipGuess = el && /address/i.test(sels) && (el.value || '').trim() && !userTouched(el) &&
+          (p.city || '').trim() && !el.value.toLowerCase().includes(String(p.city).toLowerCase().trim());
+        if (el && (!(el.value || '').trim() || ipGuess)) {
+          if (ipGuess) LOG('Workable: the address was pre-filled from your connection ("' + el.value.slice(0, 40) + '") — replacing it with yours');
+          el.focus({ preventScroll: true }); nativeSet(el, val); await sleep(70); break;
+        }
       }
     }
     await fixPhoneCountryCode();
@@ -11244,6 +11395,11 @@
       const lbl = getLabel(ta) || '';
       if (/cover/i.test(lbl)) continue; // handled above
       let val = findSavedResponseMatch(getFullQuestionText(ta)) || getLearnedAnswer(lbl, ta, true);
+      /* v17.85 — a question with a known answer (salary expectations, notice
+         period, right to work) gets that answer. On Workable every one of them
+         is a textarea, and all of them got the same paragraph about your last
+         job. */
+      if (!val) { try { val = String(guessFieldValue(lbl, p, ta) || '').trim(); } catch (_) { val = ''; } }
       if (!val) {
         const topic = lbl.replace(/please\s+elaborate\s+on\s+(your\s+)?/i, '').replace(/[?.]+$/, '').trim();
         // v17.77 — only what your profile shows; no claimed experience with the topic.
@@ -13606,6 +13762,9 @@
 
     try {
       if (qSkipApplied && alreadyApplied(c.url)) return void await finalize('skipped', 'Already applied');
+      // v17.85 — Workable's job board: go to the company form, which needs no account.
+      if (await workableBoardRedirect()) return;
+      if (onWorkableBoardWall()) return void await finalize('skipped', WK_BOARD_WALL);
       await openApplicationForm();
       await handleAccountAuth();
       /* Triage before the waits. A sign-in wall behind a CAPTCHA, or a posting
@@ -15617,11 +15776,16 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
     // free-text lists (a pasted block of links). Normalize + de-dupe across both so
     // the count matches the number of unique job URLs in the file — the double-parse
     // used to report roughly 2x the real number.
-    const raw = [...parseCSV(text), ...parseBulkUrls(text)];
+    // A real export (it has a header row) is read by its columns only: a loose
+    // scan of the same text would also queue every company website and LinkedIn
+    // page in it as a "job".
+    const parsed = parseCsvJobs(text);
+    const raw = parsed.hasHeader ? parsed.jobs.map(j => j.url) : [...parsed.jobs.map(j => j.url), ...parseBulkUrls(text)];
     const u = [...new Set(raw.map(normalizeUrl).filter(x => x && isSafeJobUrl(x)))];
     if (!u.length) { alert('No valid job URLs found in the file.'); return; }
     const before = queue.length;
-    for (const x of u) await addJob(x);
+    const byUrl = new Map(parsed.jobs.map(j => [j.url, j]));
+    for (const x of u) { const j = byUrl.get(x); await addJob(x, j && j.title, j && j.company ? { companyName: j.company } : undefined); }
     const added = queue.length - before;
     LOG(`Imported ${u.length} unique URLs (${added} new, ${u.length - added} already in queue)`);
     injectSidebarUI(); updateSidebarUI();
@@ -17405,6 +17569,11 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
       // Information" flow (Your Autofill information → Sign-up Information). Stay out
       // of the way entirely so it behaves exactly like the stock extension.
       if (isWorkday()) return false;
+      // v17.85 — Workable's board signs in by emailed link: no account to make here.
+      if (onWorkableBoardWall()) {
+        if (!_authDeadEnd) { _authDeadEnd = WK_BOARD_WALL; _authSkip = true; LOG('Workable job board sign-in — not creating an account'); }
+        return false;
+      }
       // Same locked credentials for every ATS account/application.
       const email = await getAppEmail();
       if (!email) return false;

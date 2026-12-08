@@ -40,7 +40,7 @@ input[type=text],input[type=email],input[type=tel],textarea{width:100%;padding:6
     g.querySelectorAll('button').forEach((x) => x.classList.toggle('_active', x === b));
     yesno[g.dataset.name] = b.textContent.trim();
   }));
-  const PLACES = ['London, England, United Kingdom', 'London, Ontario, Canada', 'Londonderry, Northern Ireland, United Kingdom'];
+  const PLACES = ['London, England, United Kingdom', 'London, Ontario, Canada', 'Londonderry, Northern Ireland, United Kingdom', 'Dublin, County Dublin, Ireland', 'Dublin, Ohio, United States'];
   const box = document.getElementById('loc-9a'), list = document.getElementById('loc-list'), val = document.getElementById('loc-val');
   box.addEventListener('input', () => {
     val.value = '';

@@ -56,7 +56,7 @@ input[type=text],input[type=email],input[type=tel]{width:100%;padding:6px;box-si
   });
   // Location typeahead: the city comes third.
   const loc = $('loc'), ll = $('loc_list');
-  const PLACES = ['University of London, London, United Kingdom', 'London Road, Brighton, United Kingdom', 'London, United Kingdom', 'London, Ontario, Canada'];
+  const PLACES = ['University of London, London, United Kingdom', 'London Road, Brighton, United Kingdom', 'London, United Kingdom', 'London, Ontario, Canada', 'Dublin City University, Dublin, Ireland', 'Dublin, Ireland', 'Dublin, California, United States'];
   loc.addEventListener('input', () => {
     $('loc_ok').value = '';
     const q = loc.value.trim().toLowerCase().split(',')[0];

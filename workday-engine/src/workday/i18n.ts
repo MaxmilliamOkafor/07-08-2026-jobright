@@ -220,7 +220,7 @@ export const Q = {
 
 /** Sensitive questions — never auto-answered except from the user's own saved answer. */
 export const SENSITIVE_RX = rx([
-  "convict", "criminal", "felony", "misdemeanou?r", "offen[cs]e", "arrest", "non-?compete", "non-?solicit", "restrictive covenant",
+  "convict", "criminal", "felony", "misdemeanou?r", "offen[cs]e", "arrest", "non-?compete", "non-?solicit", "post-?employment", "employment agreements?", "restrictive covenant",
   "relative", "related to", "family member", "conflict of interest", "government official", "politically exposed", "attest", "certify",
   "acknowledge", "e-?signature", "signature", "drug test", "background check consent", "terminated", "dismissed", "disciplin",
   "vorstraf", "strafrechtlich", "verurteilt", "wettbewerbsverbot", "verwandt", "interessenkonflikt", "bestätige", "unterschrift", "gekündigt",
