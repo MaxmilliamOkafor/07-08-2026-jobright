@@ -5672,3 +5672,32 @@ already got your currency; custom dropdowns and the Workday engine now do too.
 - A salary amount box still gets the figure.
 
 Tests: `tests/v1783.test.js` (20 checks, in `tests/run.sh`).
+
+## v17.84 — rebased onto Jobright 1.28.0
+
+Merged by the steps under "Applying the next Jobright patch".
+- **Copied as theirs** (none had edits of ours): `applied-success-popup`,
+  `contents`, `global.css`, and the autofill tutorial page's script and
+  styles (`tabs/autofill-tutorial.*`).
+- **New:** `paylocity-native-address-main.f5a4a980.js`. Their worker
+  registers it on Paylocity apply pages only (`recruiting.paylocity.com/.../Apply/*`,
+  page world, document start). It helps Paylocity's own address lookup box
+  take the address. It does not open tabs or send anything elsewhere.
+- **`helper-app.41ea2652.js`**: theirs, with our two edits re-applied by
+  `node tools/merge-helper-app.js` (both anchors found exactly once).
+- **`static/background/index.js`**: theirs, with our five `importScripts`
+  lines re-appended.
+  - `chrome.tabs.create` calls went from 11 to 7, so they open fewer tabs. All
+    of them still go through our guard.
+  - Unchanged counts: `active:!0` (4), `chrome.alarms` (6),
+    `action.onClicked` (1), page injections (41). There are still no `UA_`
+    messages, side panel, context menus or commands.
+- **Manifest:** version 1.28.0 only. Their content scripts, permissions and
+  resources are all present in ours. `_metadata/` and `update_url` were not
+  copied.
+
+On 1.28.0, these pass:
+- all unit checks;
+- the switch browser test, 18/18;
+- the leave-page test, 11/11;
+- the DOM units, 26/26, 4/4, 2/2 and 14/14.
