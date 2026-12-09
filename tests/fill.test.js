@@ -3271,14 +3271,14 @@ console.log('v17.21: Oracle Recruiting Cloud — address, self-identification pi
     ${gc('ORACLE_POSTCODE_DEFAULT')}${gc('UK_POSTCODE_RE')}${gc('COUNTRY_NAME_RE')}${body('oracleAddressPlan')}
     exports.plan = oracleAddressPlan;`)(a, store);
   (async () => {
-    const pl = await a.plan({ address: 'United Kingdom', address_line_2: '37 Newnham Rd', country: 'Ireland', city: 'Dublin' });
+    const pl = await a.plan({ address: 'United Kingdom', address_line_2: '21 Mount Andrew Crescent', country: 'Ireland', city: 'Dublin' });
     eq('the postcode is SW1W 0RH', pl.postcode, 'SW1W 0RH');
     eq('…so the country is the United Kingdom (the postcode list follows it)', pl.country, 'United Kingdom');
     eq('…and the town London', pl.city, 'London');
     eq('a country name is never the street', pl.line1, '');
-    eq('a country name is recognised as one', pl.looksCountry('United Kingdom') && pl.looksCountry('Ireland') && !pl.looksCountry('37 Newnham Rd'), true);
-    const p2 = await a.plan({ address: '37 Newnham Rd', country: 'United Kingdom' });
-    eq('the profile street goes on Line 1', p2.line1, '37 Newnham Rd');
+    eq('a country name is recognised as one', pl.looksCountry('United Kingdom') && pl.looksCountry('Ireland') && !pl.looksCountry('21 Mount Andrew Crescent'), true);
+    const p2 = await a.plan({ address: '21 Mount Andrew Crescent', country: 'United Kingdom' });
+    eq('the profile street goes on Line 1', p2.line1, '21 Mount Andrew Crescent');
     store.ua_oracle_address = { postcode: 'D02 P820', country: 'Ireland', city: 'Dublin' };
     const p3 = await a.plan({ address: '1 Grand Canal Square' });
     eq('ua_oracle_address overrides it', [p3.postcode, p3.country, p3.city, p3.uk].join('|'), 'D02 P820|Ireland|Dublin|false');
