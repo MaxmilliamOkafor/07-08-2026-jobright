@@ -851,6 +851,18 @@ ${body('optionIndexForDecision')}
   Object.assign(exports, { optionPolarity, optionIndexForDecision, workAuthOptionIndex });
 `)(optCtx);
 
+/* v17.85 — live on Fin's Greenhouse form: export control and second citizenship
+   were decided "No" and then mapped onto the "Yes" option, because the option
+   matcher read them as right-to-work questions. */
+{
+  const EMB = 'US Export Control laws 2026: Are you a citizen, national or permanent resident of Iran, Cuba, North Korea or Syria? *';
+  const ADD = 'US Export Control laws 2026: Do you hold an ADDITIONAL citizenship, nationality, or permanent residency of any other country that is NOT Iran, Cuba, Syria or North Korea? *';
+  eq('export control: "No" lands on No', ['Yes', 'No'][optCtx.optionIndexForDecision(['Yes', 'No'], 'no', EMB)], 'No');
+  eq('second citizenship: "No" lands on No (N/A / Yes / No)', ['N/A', 'Yes', 'No'][optCtx.optionIndexForDecision(['N/A', 'Yes', 'No'], 'no', ADD)], 'No');
+  eq('a real right-to-work question still uses the stance matcher',
+    optCtx.optionIndexForDecision(['I am authorised to work in the country which this role is located (citizen, permanent resident etc)', 'My current work authorisation requires sponsorship or renewal now or in the future.'], 'yes', 'Are you authorised to work in the country in which this role is located?'), 0);
+}
+
 for (const [text, want] of [
   ['Yes, I am authorized to work in the US without sponsorship', 1],
   ['Yes', 1],

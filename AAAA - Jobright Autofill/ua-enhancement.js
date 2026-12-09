@@ -1653,10 +1653,30 @@
   const OTHER_OPTION_RE = /^\s*(other|others|other country|other location|not listed|none of the above|elsewhere|rest of (the )?world)\s*(\(.*\))?\s*$/i;
   function otherOptionFor(opts, lbl, p, el) {
     try {
+      /* v17.85 — "Are you currently employed by (None of the above / SAP company /
+         SAP partner)?": your employer is not in the list (the matchers would have
+         picked it), so "None of the above". */
+      if (/\b(currently )?(employed|working|work) (by|for|at)\b|\baffiliat\w* with\b|\bemployee of\b/i.test(String(lbl || ''))) {
+        const none = opts.find((o) => /^\s*(none( of (the )?(above|these))?|neither|not applicable)\b/i.test(o.text || ''));
+        if (none) return none;
+      }
       const known = String(guessFieldValue(lbl, p, el) || '').trim();
       if (!known || /^(yes|no|true|false|n\/a)$/i.test(known)) return null;
       return opts.find((o) => OTHER_OPTION_RE.test(o.text || '')) || null;
     } catch (_) { return null; }
+  }
+  /* v17.85 — "Dublin, Ireland", not "Dublin, Dublin": the state/region only
+     where it is part of an address people write (US, Canada, Australia). */
+  function placeAnswer(p) {
+    p = p || {};
+    const city = String(p.city || '').trim();
+    if (!city) return '';
+    const st = String(p.state || p.region || '').trim();
+    const co = String(p.country || DEFAULTS.country || '').trim();
+    const parts = [city];
+    if (st && st.toLowerCase() !== city.toLowerCase() && /^(us|usa|united states|canada|australia)/i.test(co)) parts.push(st);
+    if (co && co.toLowerCase() !== city.toLowerCase()) parts.push(co);
+    return parts.join(', ');
   }
   function guessValue(label, p) {
     // Trimmed: "Name*" became "name " and missed ^name$ — Ashby's required
@@ -1664,6 +1684,11 @@
     const l = (label || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
     // v17.67 — a yes/no question that mentions a place is not asking for the place.
     const yn = isYesNoLocationQuestion(label);
+    /* v17.85 — export-control follow-up: "In which country did you obtain
+       citizenship, nationality, or permanent residency first?" only applies with
+       a second citizenship; with one, N/A. */
+    if (/\b(which|what) country\b[^?]{0,60}\b(citizenship|nationality|residen\w*)\b[^?]{0,40}\bfirst\b/.test(l) &&
+        !String(p.second_nationality || p.nationality2 || p.second_citizenship || '').trim()) return 'N/A';
     // "What state do you reside in?" is a value question; it kept coming back
     // "Yes" from a fuzzy saved-answer match, so answer it properly and early.
     if (/what state|which state|state do you (reside|live)|state you (reside|live)|state of (residence|resident)|home state|state province/.test(l))
@@ -1672,7 +1697,7 @@
     if (/last.?name|family.?name|surname/.test(l)) return p.last_name || p.lastName || '';
     if (/middle.?name/.test(l)) return p.middle_name || '';
     if (/preferred.?name|nick.?name/.test(l)) return p.preferred_name || p.first_name || '';
-    if (/full.?name|your name|^name$/.test(l) && !/company|last|first|user/.test(l)) return `${p.first_name || ''} ${p.last_name || ''}`.trim();
+    if (/full.?name|your name|^name$|\blegal name\b/.test(l) && !/company|last|first|user/.test(l)) return `${p.first_name || ''} ${p.last_name || ''}`.trim();
     if (/\bemail\b/.test(l)) return p.email || '';
     // Exclude "Phone Extension" — it was matching the generic phone regex and getting
     // the FULL phone number stuffed into it too (Workday then displayed the number
@@ -1699,7 +1724,9 @@
     // wrote the street into both lines (Oracle showed it twice).
     if (/address\s*(line\s*)?2\b|\bline\s*2\b/.test(l)) return p.address_line_2 || p.address2 || '';
     if (!yn && /address|street/.test(l)) return p.address || '';
-    if (!yn && /location|where.*(you|do you).*(live|located|reside|based)/.test(l)) return p.city ? `${p.city}, ${p.state || ''}`.trim().replace(/,$/, '') : '';
+    // v17.85 — "Where do you plan on working from (for payroll tax purposes)?" (Ashby).
+    if (/where (do|will|would) you (plan (on|to) )?(be )?work(ing)? from|payroll tax/.test(l)) return placeAnswer(p);
+    if (!yn && /location|where.*(you|do you).*(live|located|reside|based)/.test(l)) return placeAnswer(p);
     if (/linkedin/.test(l)) return p.linkedin_profile_url || p.linkedin || '';
     if (/github/.test(l)) return p.github_url || p.github || '';
     if (/website|portfolio|personal.?url/.test(l)) return p.website_url || p.website || '';
@@ -1859,7 +1886,7 @@
        with your address line 2 (a town name), and "unit" sits inside
        "opportunity" and "community". */
     if ((/address.?(line)?.*2/.test(l) || /\b(apt|suite|unit|apartment|floor|building)\b/.test(l)) && !looksLikeOpenQuestion(label)) return p.address_line_2 || '';
-    if (/city.*(state|region)|location.*(city|metro)|current.?location|based.?in/.test(l)) return p.city ? `${p.city}, ${p.state || ''}`.trim().replace(/,$/, '') : '';
+    if (/city.*(state|region)|location.*(city|metro)|current.?location|based.?in/.test(l)) return /city.*(state|region)/.test(l) ? (p.city ? `${p.city}, ${p.state || ''}`.trim().replace(/,$/, '') : '') : placeAnswer(p);
     if (/notice.?period|how.*soon|days.?notice/.test(l)) return p.notice_period || DEFAULTS.notice;
     if (/visa.?status|immigration.?status|work.?status/.test(l)) return p.visa_status || DEFAULTS.authorized;
     if (/skills|technical.?skills|key.?skills/.test(l)) return p.skills || '';
@@ -1991,6 +2018,16 @@
     // dropdown, dropping it lets the option matcher choose a real option instead.
     if (/^(yes|no|y|n|true|false)$/i.test(v) && !looksLikeYesNoQuestion(q)) {
       if (!isFreeTextControl(el)) return '';
+      /* v17.85 — "Please elaborate on your experience building software in AWS
+         (with Terraform)" got "N/A". A request to describe your experience gets
+         what your profile shows about it (see elaborateAnswer). */
+      {
+        const ask = /^\s*(please\s+)?(elaborate|describe|tell us|explain|walk us through|share)\b[^?]{0,40}\b(your|you)\b/i.exec(String(label || ''));
+        if (ask) {
+          const topic = String(label).replace(/^\s*(please\s+)?(elaborate|describe|tell us|explain|walk us through|share)\s+(on|about)?\s*(your\s+)?(experience\s+)?(with|in|of)?\s*/i, '').replace(/[?.*]+\s*$/, '').trim();
+          try { const e = elaborateAnswer(topic.slice(0, 140), p); if (e) return e; } catch (_) {}
+        }
+      }
       return (PROSE_Q_RE.test(q) || CONDITIONAL_Q_RE.test(q) || NA_HINT_RE.test(q)) ? 'N/A' : '';
     }
     /* The message to the hiring team — see tailorCoverText. Naming the employer
@@ -2053,6 +2090,14 @@
        fuzzy pass over learned answers. The exact learned answer between them is
        not: the user answered that precise question themselves, and their word is
        final even on a knockout. See safeKnockoutAnswer. */
+    /* v17.85 — your name, email and phone come from your profile, never from a
+       fuzzy saved answer. On Ashby the phone box sits above the SMS-consent
+       question, its question text took that in, and a saved "Yes" was typed in
+       as the phone number. */
+    if (/^\s*(((legal|full|first|last|given|family|preferred)\s+)?name|e-?mail( address)?|(mobile |cell |tele)?phone( number)?|mobile)\s*\*?\s*$/i.test(String(label || ''))) {
+      const id = guessValue(label, p);
+      if (id) return refineAnswerForControl(id, label, p, el);
+    }
     const fromSaved = safeKnockoutAnswer(findSavedResponseMatch(questionText), questionText);
     /* An exact learned answer is final only when YOU gave it. Answers recorded
        before v17.4 include the automation's own fills (see _userTouched), so
@@ -2416,6 +2461,13 @@
   function workAuthorisationAnswer(question) {
     const q = String(question || '').toLowerCase().replace(/\s+/g, ' ').trim();
     if (!q) return null;
+    /* v17.85 — export control and second citizenship are not right-to-work
+       questions. "Are you a citizen, national or permanent resident of Iran,
+       Cuba…?" and "Do you hold an ADDITIONAL citizenship…?" read as "can you
+       work here", and the option matcher turned the correct No into Yes (live,
+       on Fin's Greenhouse form). Their own rules answer them. */
+    if (EMBARGO_RE.test(q) && /\b(citizen|national|resident|residency|reside|live|lived|living|located|ordinarily)\b/.test(q)) return null;
+    if (ADDL_CITIZENSHIP_RE.test(q)) return null;
     const sponsorship = SPONSORSHIP_WORD_RE.test(q);
     const strong = AUTH_STRONG_RE.test(q);
     const eligibility = ELIGIBILITY_WORD_RE.test(q);
@@ -5114,6 +5166,20 @@
       if (isCoverLetterSlot(c)) continue;   // a cover letter on file is not a CV
       return true;
     }
+    /* v17.85 — Dropzone (Teamtailor). After a file is added Dropzone swaps in a
+       fresh, empty input and draws the file as a plain link inside the upload
+       box, which it marks dz-max-files-reached / dz-started. The upload went
+       through and was read as "never acknowledged". The box must name the CV,
+       hold a document's file name, and show no upload error. */
+    for (const z of deepAll('[class*="dz-max-files-reached"],[class*="dz-started"],.dz-preview.dz-success,.dz-preview.dz-complete', 20)) {
+      const box = (z.closest && z.closest('[data-controller*="upload" i],.dropzone,form')) || z;
+      const t = ((z.textContent || '') + ' ' + (box === z ? '' : '')).replace(/\s+/g, ' ');
+      if (t.length > 600) continue;
+      if (!/[\w)]\.(pdf|docx?|rtf|txt|odt|pages)\b/i.test(t)) continue;
+      if (/\b(error|failed|too big|can.?t upload|not allowed|responded with)\b/i.test(t)) continue;
+      if (!/\b(cv|r[ée]sum[ée]|curriculum|lebenslauf)\b/i.test(t) || /\bcover\b/i.test(t)) continue;
+      return true;
+    }
     return false;
   }
 
@@ -5598,7 +5664,8 @@
 
     const norm = (t) => String(t).replace(/\s+/g, ' ').trim().toLowerCase();
     const isPlaceholder = (t) => /^(select|choose|pick|--|—|none|please select|n\/a|no selection|not selected)\b/i.test(t);
-    const real = opts.filter(o => !isPlaceholder(comboText(o)));
+    // v17.85 — "N/A" is a real answer when it is the one we want (see guessValue).
+    const real = opts.filter(o => !isPlaceholder(comboText(o)) || (/^n\/?a$/.test(want) && /^\s*n\/a\s*$/i.test(comboText(o))));
     let pick = null;
 
     /* A years dropdown is a RANGE list, and the plain matchers cannot read one:
@@ -5630,6 +5697,18 @@
         const i = optionIndexForDecision(texts, decision, qFull);
         if (i >= 0) pick = real[i];
       }
+    }
+    /* v17.85 — options that are whole sentences ("I am authorised to work in the
+       country which this role is located (citizen, permanent resident etc)",
+       "My current work authorisation requires sponsorship…"): your stance is
+       that you can work here without sponsorship, so the option saying so. */
+    if (!pick && qFull.trim()) {
+      try {
+        if (workAuthorisationAnswer(qFull)) {
+          const wi = workAuthOptionIndex(real.map(o => comboText(o).toLowerCase()));
+          if (wi >= 0) pick = real[wi];
+        }
+      } catch (_) {}
     }
     const isYearsQ = !pick && YEARS_Q_RE.test(qFull);
     if (isYearsQ) {
@@ -5675,6 +5754,25 @@
             if (n > best) { best = n; if (n) pick = o; }
           }
         }
+      }
+    }
+    /* v17.85 — "Current Location" as a list of countries: your city ("Dublin,
+       Dublin") matched none of them and the required field stayed empty. */
+    if (!pick && /\b(location|country|where (are|do) you (currently )?(based|live|reside)|based in|reside|residence)\b/i.test(qFull) &&
+        !/\b(citizen|nationalit|passport|birth|relocat|willing|prefer|office|sponsor|visa|authori)\w*/i.test(qFull)) {
+      try {
+        const pr = await getProfile();
+        const c = norm(String((pr && pr.country) || DEFAULTS.country || ''));
+        const al = { 'united kingdom': ['united kingdom', 'uk', 'great britain', 'england'], 'united states': ['united states', 'usa', 'us', 'united states of america'], 'ireland': ['ireland', 'republic of ireland'] }[c] || [c];
+        if (c) pick = real.find(o => al.includes(norm(comboText(o)).replace(/[.]/g, ''))) || null;
+      } catch (_) {}
+    }
+    /* v17.85 — "How did you hear about this job?" with no LinkedIn option: a job
+       found on LinkedIn was on a job board; then social media; then Other. */
+    if (!pick && /\bhow did you (hear|find|learn|come across)\b|\bwhere did you (hear|see|find)\b|\b(referral |application |candidate )?source\b/i.test(qFull)) {
+      for (const re of [/linkedin/i, /^job ?boards?\b|\bjob (board|site|website|posting)s?\b|online job/i, /social/i, /^other\b/i]) {
+        pick = real.find(o => re.test(comboText(o))) || null;
+        if (pick) break;
       }
     }
     // Demographic questions: never invent a specific answer — decline instead.

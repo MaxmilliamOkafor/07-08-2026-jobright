@@ -131,6 +131,47 @@ const civicAcct = { name: 'Civic', jobs: [
   eq('the worker answers the lookup only for this extension\'s tabs',
     /if \(msg\.type === 'UA_WORKABLE_RESOLVE'\) \{\s*if \(!sender \|\| sender\.id !== chrome\.runtime\.id \|\| !sender\.tab\) return;/.test(orch), true);
 
+  console.log('\nFin (Greenhouse) dropdowns');
+  eq('the work-authorisation rule skips export control and second citizenship',
+    /if \(EMBARGO_RE\.test\(q\) && [^\n]+\) return null;\n\s*if \(ADDL_CITIZENSHIP_RE\.test\(q\)\) return null;/.test(enh), true);
+  eq('sentence options on a right-to-work dropdown: the "I can work here" one',
+    /if \(workAuthorisationAnswer\(qFull\)\) \{\s*const wi = workAuthOptionIndex\(/.test(enh), true);
+  eq('a country list for "Current Location" gets your country', /Current Location" as a list of countries/.test(enh), true);
+  eq('"How did you hear": LinkedIn, then job board, social, other', /\[\/linkedin\/i, \/\^job \?boards\?/.test(enh), true);
+  eq('"N/A" is kept as an option when it is the answer', /\(\/\^n\\\/\?a\$\/\.test\(want\)/.test(enh), true);
+  {
+    const c = {};
+    vm.createContext(c);
+    const a = enh.indexOf('    /* v17.85 — export-control follow-up:');
+    const b = enh.indexOf('    if (/^\\s*(citizenship|nationality)', a);
+    vm.runInContext('this.f = function (l, p) {' + enh.slice(a, b > a && b - a < 900 ? b : enh.indexOf('\n', enh.indexOf("return 'N/A';", a))) + '\n return ""; };', c);
+    const L = 'us export control laws 2026 in which country did you obtain citizenship nationality or permanent residency first';
+    eq('"which country … citizenship first" with one nationality → N/A', c.f(L, {}), 'N/A');
+    eq('…with a second nationality → not N/A', c.f(L, { second_nationality: 'France' }), '');
+  }
+
+  console.log('\nAshby / Teamtailor answers');
+  {
+    const c = { DEFAULTS: { country: 'Ireland' } };
+    vm.createContext(c);
+    const a = enh.indexOf('  function placeAnswer(p) {');
+    vm.runInContext(enh.slice(a, enh.indexOf('  function guessValue(label, p) {', a)) + '\nthis.f = placeAnswer;', c);
+    eq('Dublin with state Dublin → "Dublin, Ireland"', c.f({ city: 'Dublin', state: 'Dublin', country: 'Ireland' }), 'Dublin, Ireland');
+    eq('no country in the profile → your default country', c.f({ city: 'Dublin' }), 'Dublin, Ireland');
+    eq('US keeps the state', c.f({ city: 'Austin', state: 'Texas', country: 'United States' }), 'Austin, Texas, United States');
+    eq('no city → nothing', c.f({ country: 'Ireland' }), '');
+  }
+  eq('"where will you work from (payroll tax)" → your place', /where \(do\|will\|would\) you \(plan \(on\|to\) \)\?\(be \)\?work\(ing\)\? from\|payroll tax\/\.test\(l\)\) return placeAnswer\(p\);/.test(enh), true);
+  eq('"Legal Name" is your full name', /\|\\blegal name\\b\/\.test\(l\) && !\/company\|last\|first\|user\/\.test\(l\)\)/.test(enh), true);
+  {
+    const RE = /^\s*(((legal|full|first|last|given|family|preferred)\s+)?name|e-?mail( address)?|(mobile |cell |tele)?phone( number)?|mobile)\s*\*?\s*$/i;
+    eq('name / email / phone come from your profile before saved answers', enh.includes(RE.source.replace(/\\/g, '\\')) || /if \(\/\^\\s\*\(\(\(legal\|full/.test(enh), true);
+    eq('…for "Phone", "Legal Name", "Email address"', ['Phone', 'Legal Name', 'Email address', 'Mobile phone'].map((x) => RE.test(x)), [true, true, true, true]);
+    eq('…but not for a question about them', ['Can we text your phone?', 'Name of your previous manager'].map((x) => RE.test(x)), [false, false]);
+  }
+  eq('"Please elaborate on your experience …" gets a profile answer, not N/A', /\(elaborate\|describe\|tell us\|explain\|walk us through\|share\)[^\n]*\n[^\n]*\n\s*const topic = /.test(enh) && /const e = elaborateAnswer\(topic\.slice\(0, 140\), p\); if \(e\) return e;/.test(enh), true);
+  eq('Dropzone uploads (Teamtailor) count as an attached CV', /for \(const z of deepAll\('\[class\*="dz-max-files-reached"\]/.test(enh), true);
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();

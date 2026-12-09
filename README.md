@@ -5766,13 +5766,47 @@ every request that would send an application was blocked.
 - The company is shown under each job title.
 - Times under 10 seconds read "just now". Zero counters are dimmed.
 
+**Greenhouse (Fin / Intercom, live form copied into `tests/e2e/greenhouse-fin.html`)**
+- **Export control answered "Yes".** "Are you a citizen, national or permanent
+  resident of Iran, Cuba, North Korea or Syria?" and "Do you hold an ADDITIONAL
+  citizenship…?" were decided No, then the option matcher read them as
+  right-to-work questions and picked "Yes". The right-to-work rule now leaves
+  both to their own rules. "In which country did you obtain citizenship first?"
+  is N/A when you have one nationality (an "N/A" option is no longer thrown away
+  as a placeholder when it is the answer).
+- **Right to work with sentence options** ("I am authorised to work in the
+  country…", "My current work authorisation requires sponsorship…"): the
+  option saying you can work here without sponsorship.
+- **"Current Location" as a list of countries** gets your country.
+- **"How did you hear about this job?"** with no LinkedIn option: Job Board,
+  then Social Media, then Other.
+- Result: all 10 dropdowns right, form submits (it left 4 required ones empty
+  and 2 wrong before).
+
+**Ashby, Teamtailor and others**
+- **Phone got "Yes".** Ashby's phone box sits above the SMS-consent question;
+  its question text took that in and a saved "Yes" won. Name, email and phone
+  now always come from your profile first.
+- "Legal Name" is your full name.
+- "Please elaborate on your experience …" gets what your profile shows, not
+  "N/A".
+- "Where do you plan on working from (for payroll tax purposes)?", "Where are
+  you based?" and location text boxes: "Dublin, Ireland" instead of "Dublin,
+  Dublin" (the state is kept only for the US, Canada and Australia).
+- **Teamtailor CV.** Teamtailor's uploader (Dropzone) took the file but shows it
+  as a plain link in the upload box, so the CV was reported as never attached
+  and the run moved on. A box naming the CV, holding the file name, with no
+  upload error, now counts.
+- "Are you currently employed by (None of the above / SAP company / SAP
+  partner)?" → None of the above.
+
 **SpeedyApply's "N required fields need you" box** is removed again when the
 page replaces `<body>` (it observes the whole document and re-checks every
 0.7 s).
 
-Tests: `tests/v1785.test.js` (21 checks), plus new checks in `fill.test.js`,
-`queue-panel.test.js` and `csv-parsers.test.js`. `tests/run.sh`: 2,918 checks,
-all passing. Mock forms with the real profile: all regular mocks submit.
+Tests: `tests/v1785.test.js` (39 checks), plus new checks in `fill.test.js`,
+`queue-panel.test.js` and `csv-parsers.test.js`. `tests/run.sh`: 2,939 checks,
+all passing. 31 mock forms with a Dublin profile: all regular mocks submit.
 
 Not verified: the final send on any live site (blocked on purpose), and pages
 behind reCAPTCHA or hCaptcha (GitLab, Palantir).
