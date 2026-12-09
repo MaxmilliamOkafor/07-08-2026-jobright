@@ -172,6 +172,13 @@ const civicAcct = { name: 'Civic', jobs: [
   eq('"Please elaborate on your experience …" gets a profile answer, not N/A', /\(elaborate\|describe\|tell us\|explain\|walk us through\|share\)[^\n]*\n[^\n]*\n\s*const topic = /.test(enh) && /const e = elaborateAnswer\(topic\.slice\(0, 140\), p\); if \(e\) return e;/.test(enh), true);
   eq('Dropzone uploads (Teamtailor) count as an attached CV', /for \(const z of deepAll\('\[class\*="dz-max-files-reached"\]/.test(enh), true);
 
+  eq('the sentence-option rule stays off when options open with Yes / No (GitLab visa list)',
+    /if \(!pick && qFull\.trim\(\) && !real\.some\(o => \/\^\\s\*\(yes\|no\)\\b\/i\.test\(comboText\(o\)\)\)\) \{/.test(enh), true);
+  eq('"Where are you based (country and city)?" is answered before the plain city rule',
+    enh.indexOf('"Where are you based (country and city)?"') > 0 && enh.indexOf('"Where are you based (country and city)?"') < enh.indexOf("if (!yn && /^city$|\\bcity\\b|current.?city/.test(l)) {"), true);
+  eq('"Are you currently employed by (None of the above / …)?" → None of the above',
+    /const none = opts\.find\(\(o\) => \/\^\\s\*\(none\( of \(the \)\?\(above\|these\)\)\?\|neither\|not applicable\)\\b\/i/.test(enh), true);
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();

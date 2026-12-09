@@ -5780,8 +5780,12 @@ every request that would send an application was blocked.
 - **"Current Location" as a list of countries** gets your country.
 - **"How did you hear about this job?"** with no LinkedIn option: Job Board,
   then Social Media, then Other.
-- Result: all 10 dropdowns right, form submits (it left 4 required ones empty
-  and 2 wrong before).
+- That sentence-option rule is used only when no option opens with Yes / No.
+  On GitLab's "Will you require sponsorship for a visa…?" (No / Yes, EU Blue
+  Card / …) a leading "Yes" means you need a visa. The mock carries GitLab's
+  exact list, answered "No".
+- Result: all 12 dropdowns of the mock right, form submits (live it left 4
+  required ones empty and 2 wrong).
 
 **Ashby, Teamtailor and others**
 - **Phone got "Yes".** Ashby's phone box sits above the SMS-consent question;
@@ -5791,7 +5795,7 @@ every request that would send an application was blocked.
 - "Please elaborate on your experience …" gets what your profile shows, not
   "N/A".
 - "Where do you plan on working from (for payroll tax purposes)?", "Where are
-  you based?" and location text boxes: "Dublin, Ireland" instead of "Dublin,
+  you based (country and city)?" and location text boxes: "Dublin, Ireland" instead of "Dublin,
   Dublin" (the state is kept only for the US, Canada and Australia).
 - **Teamtailor CV.** Teamtailor's uploader (Dropzone) took the file but shows it
   as a plain link in the upload box, so the CV was reported as never attached
@@ -5804,8 +5808,8 @@ every request that would send an application was blocked.
 page replaces `<body>` (it observes the whole document and re-checks every
 0.7 s).
 
-Tests: `tests/v1785.test.js` (39 checks), plus new checks in `fill.test.js`,
-`queue-panel.test.js` and `csv-parsers.test.js`. `tests/run.sh`: 2,939 checks,
+Tests: `tests/v1785.test.js` (42 checks), plus new checks in `fill.test.js`,
+`queue-panel.test.js` and `csv-parsers.test.js`. `tests/run.sh`: 2,942 checks,
 all passing. 31 mock forms with a Dublin profile: all regular mocks submit.
 
 Not verified: the final send on any live site (blocked on purpose), and pages

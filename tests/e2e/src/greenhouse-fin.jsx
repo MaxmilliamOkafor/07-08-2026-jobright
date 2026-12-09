@@ -1,5 +1,5 @@
 /* Source of greenhouse-fin.html — the live Fin (Intercom) Greenhouse form of 8 Dec
-   2026 (job 8412081), questions and options copied from Greenhouse's board API.
+   2026 (job 8412081), plus two questions from GitLab's (8771512002), questions and options copied from Greenhouse's board API.
    Live, the export-control questions were answered "Yes" and four required
    dropdowns were left empty. Same real react-select as greenhouse-remix.
 
@@ -27,6 +27,10 @@ const SELECTS = [
   ['exp_additional', 'US Export Control laws 2026: Do you hold an ADDITIONAL citizenship, nationality, or permanent residency of any other country that is NOT Iran, Cuba, Syria or North Korea?', o('N/A', 'Yes', 'No')],
   ['exp_first', 'US Export Control laws 2026: In which country did you obtain citizenship, nationality, or permanent residency first? ', o('N/A', 'Iran, Cuba, Syria or North Korea', 'The additional country (NOT Iran, Cuba, Syria or North Korea')],
   ['worked', 'Have you previously worked for Fin (formerly Intercom) or Salesforce?', YN],
+  // From the live GitLab form (job 8771512002): a leading "Yes" here means you need a visa.
+  ['gl_visa', 'Will you now or in the future require sponsorship for a visa to remain in your current location?',
+    o('No', 'Yes, Netherlands Highly Skilled Migrant Visa', 'Yes, Ireland Highly Skilled Worker Visa', 'Yes, EU Blue Card', 'Yes, USMCA Professional (TN) Visa (USA)', 'Yes, F-1 Visa OPT (USA)', 'Yes, but not one of the visas listed here')],
+  ['gl_restrict', 'Are you subject to any employment agreements and/or post-employment restrictions with your current or former employer(s) that may limit your ability to work for GitLab?', YN],
 ];
 
 function App() {

@@ -1703,6 +1703,8 @@
     // the FULL phone number stuffed into it too (Workday then displayed the number
     // twice: "087 426 1508 x087 426 1508 (Mobile)"). Extension should stay blank.
     if (/phone|mobile|cell|telephone/.test(l) && !/ext(ension)?\b/.test(l)) return p.phone || '';
+    // v17.85 — "Where are you based (country and city)?" (Teamtailor): both.
+    if (/\bcountry\b/.test(l) && /\bcity\b/.test(l) && /\b(where|based|located|live|location|reside)\b/.test(l)) return placeAnswer(p);
     if (!yn && /^city$|\bcity\b|current.?city/.test(l)) {
       // SmartRecruiters uses "City, Region, Country" format for city fields
       if (/smartrecruiters/i.test(location.href) && p.city) {
@@ -5702,7 +5704,10 @@
        country which this role is located (citizen, permanent resident etc)",
        "My current work authorisation requires sponsorship…"): your stance is
        that you can work here without sponsorship, so the option saying so. */
-    if (!pick && qFull.trim()) {
+    /* Only when no option opens with Yes / No: on "Will you require sponsorship?"
+       with "No" / "Yes, EU Blue Card" / … a leading "Yes" means you NEED a visa
+       (live GitLab form), and the stance matcher reads it the other way. */
+    if (!pick && qFull.trim() && !real.some(o => /^\s*(yes|no)\b/i.test(comboText(o)))) {
       try {
         if (workAuthorisationAnswer(qFull)) {
           const wi = workAuthOptionIndex(real.map(o => comboText(o).toLowerCase()));
