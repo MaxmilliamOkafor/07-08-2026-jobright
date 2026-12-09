@@ -2603,6 +2603,20 @@
         return /\b(cio|ciso|chief information( security)? officer)\b/.test(titles) && /\b(cio|ciso|information)\b/.test(q) ? 'yes' : 'no';
       }
     }
+    /* v17.86 — Okta (Greenhouse), live run 9 Dec 2026: both came back Yes.
+       "Do you have any family members / relatives or personal relationships at Okta or at any suppliers,
+        partners, or vendors that have a business relationship with Okta?"
+       "Do you have any outside business activity(ies) (advisory, consulting, or board roles, or side
+        businesses) that you would continue engaging in …?"
+       Conflict-of-interest questions are No unless your profile names one. */
+    {
+      const pp = _policyProfile || {};
+      const declared = String(pp.conflict_of_interest || pp.outside_activities || pp.relatives_at_company || '').trim();
+      if (/\b(family members?|relatives?|personal relationships?|close (personal )?relationships?|related to anyone)\b[^?]{0,80}\b(at|with|within|employed by|working (at|for))\b/.test(q) && !/\b(experience|managing|manage|build|built)\b[^?]{0,20}\brelationships?\b/.test(q))
+        return declared ? 'yes' : 'no';
+      if (/\b(outside|external|other|secondary)\s+(business|employment|work|activit\w*|interests?|engagements?)\b|\bside (business|hustle|job)s?\b|\bmoonlight\w*\b|\bconflicts? of interest\b|\b(board|advisory) (roles?|positions?|seats?|memberships?)\b[^?]{0,60}\b(continue|hold|currently|plan)\b/.test(q))
+        return declared ? 'yes' : 'no';
+    }
     // Workday's own careers site (Application Questions 1 of 2) left these on "Select One".
     if (/\bnon[- ]?(compete|competition|solicit\w*)\b|\brestrictive covenants?\b/.test(q)) return 'no';
     if (/\b(related to|relative of|family member of)\b[^?]{0,60}\b(employees?|officials?|officers?|directors?)\b|\b(relatives?|family members?)\b[^?]{0,40}\b(works?|working|employed)\b/.test(q)) return 'no';

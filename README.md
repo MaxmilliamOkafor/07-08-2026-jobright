@@ -5702,6 +5702,11 @@ On 1.28.0, these pass:
 - the leave-page test, 11/11;
 - the DOM units, 26/26, 4/4, 2/2 and 14/14.
 
+## v17.86 — conflict-of-interest questions (Okta, live run with the real profile)
+
+- "Do you have any family members / relatives or personal relationships at <company> or its suppliers, partners or vendors?" and "Do you have any outside business activities (advisory, consulting, board roles, side businesses)?" fell through to the default Yes. Both are now No unless the profile names one (conflict_of_interest, outside_activities, relatives_at_company). "Conflict of interest" questions follow the same rule.
+- Test: tests/v1786.test.js (7 checks; the old code fails the two Okta ones).
+
 ## v17.85 — audit: Workable, CSV import, answers, checkboxes, queue panel
 
 Found by running the queue on 30 offline mock forms (with a test profile and
