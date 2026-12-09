@@ -4323,7 +4323,7 @@ console.log('v17.57: each job on its own page; one Workday account record; codes
   })());
 
   // 3. Verification codes: the length the page asks for; one click to allow Gmail.
-  const lenOf = (text, boxes = []) => new Function('document', 'codeBoxGroup', `${src.match(/  const NUM_WORDS = [^\n]*\n/)[0]}${body('verificationCodeLength')}\nreturn verificationCodeLength;`)(
+  const lenOf = (text, boxes = []) => new Function('document', 'codeBoxGroup', `${src.match(/  const NUM_WORDS = [^\n]*\n/)[0]}${src.includes('function pageHeadAndTail(') ? body('pageHeadAndTail') : ''}${body('verificationCodeLength')}\nreturn verificationCodeLength;`)(
     { body: { innerText: text } }, () => boxes)();
   eq('Greenhouse "enter the 8-character code" → 8', lenOf('A verification code was sent to you. To submit your application, enter the 8-character code to confirm you\'re a human.'), 8);
   eq('Oracle "digit 1 of six" boxes → 6', lenOf('Enter verification code digit 1 of six.'), 6);

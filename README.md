@@ -5702,6 +5702,13 @@ On 1.28.0, these pass:
 - the leave-page test, 11/11;
 - the DOM units, 26/26, 4/4, 2/2 and 14/14.
 
+## v17.87 — security code after Submit (Okta, live run with the real profile)
+
+- After Submit, Greenhouse asks for an 8-character security code it emails to you. The notice sits below the form, under a long job description, and Jobright only read the first 4,000 characters of the page, so it never saw the request, counted the code box as an empty field and failed the job. It now reads the start and the end of the page, finds the code length there, and fetches the code from your mailbox.
+- Greenhouse sends the code from no-reply@us.greenhouse-mail.io (or eu.). That address is now accepted when the mailbox is searched for the code.
+- Checked live on 9 Dec 2026: the code was found, typed in, and Okta showed "Thank you for applying. Your application has been received."
+- Test: tests/v1787.test.js (8 checks; the old code fails 3).
+
 ## v17.86 — conflict-of-interest questions (Okta, live run with the real profile)
 
 - "Do you have any family members / relatives or personal relationships at <company> or its suppliers, partners or vendors?" and "Do you have any outside business activities (advisory, consulting, board roles, side businesses)?" fell through to the default Yes. Both are now No unless the profile names one (conflict_of_interest, outside_activities, relatives_at_company). "Conflict of interest" questions follow the same rule.

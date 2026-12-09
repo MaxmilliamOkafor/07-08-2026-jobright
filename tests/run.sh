@@ -122,6 +122,7 @@ node tests/v1782.test.js "$EXT" || fails=$((fails + 1))
 node tests/v1783.test.js "$EXT" || fails=$((fails + 1))
 node tests/v1785.test.js "$EXT" || fails=$((fails + 1))
 node tests/v1786.test.js "$EXT" || fails=$((fails + 1))
+node tests/v1787.test.js "$EXT" || fails=$((fails + 1))
 
 step "Queue engine (service worker)"
 node tests/orchestrator.test.js "$EXT/ua-orchestrator.js" || fails=$((fails + 1))

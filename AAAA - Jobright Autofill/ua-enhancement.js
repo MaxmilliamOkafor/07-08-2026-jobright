@@ -17428,9 +17428,19 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
      than an email check, so those phrasings are here too. */
   const VERIFY_WALL_RE = /verify your (email|account|address|identity)|verification (email|code|link|pin)|check your (inbox|email)|we('ve| have)? sent (you )?(an? )?(email|code|link|pin)|confirm your (email|identity)|enter the (verification |security |one.?time )?(code|pin)( we| that we)? sent|activation (email|link)|one.?time (code|passcode|pin)/i;
 
+  // The first and the last `n` characters of the page text (whole text when shorter).
+  function pageHeadAndTail(n) {
+    const t = (document.body && document.body.innerText) || '';
+    return t.length <= 2 * n ? t : t.slice(0, n) + '\n' + t.slice(-n);
+  }
   function detectEmailVerificationWall() {
     try {
-      const copy = (document.body && document.body.innerText || '').slice(0, 4000);
+      /* v17.87 — Okta (Greenhouse), live run 9 Dec 2026: "A verification code was
+         sent to … enter the 8-character code" sits under the Submit button, below
+         a long job description, past the first 4,000 characters. The wall was
+         never seen, the code box counted as an empty field, and the job failed.
+         Read the start and the end of the page, and the code box's own label. */
+      const copy = pageHeadAndTail(4000);
       if (!VERIFY_WALL_RE.test(copy)) return false;
       // A page that still has the application on it is not a verification wall.
       return !hasApplicationForm() || !!verificationCodeField();
@@ -17486,7 +17496,7 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
   const NUM_WORDS = { four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
   function verificationCodeLength() {
     try {
-      const copy = (document.body && document.body.innerText || '').slice(0, 6000);
+      const copy = pageHeadAndTail(6000);
       const m = copy.match(/\b(\d{1,2}|four|five|six|seven|eight|nine|ten)[- ](?:character|digit|letter)s?\b[^.\n]{0,30}\bcode\b/i) ||
         copy.match(/\bdigit \d of (\d{1,2}|four|five|six|seven|eight|nine|ten)\b/i);
       if (m) { const n = NUM_WORDS[m[1].toLowerCase()] || Number(m[1]); if (n >= 4 && n <= 12) return n; }
@@ -17556,6 +17566,8 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
     if (/(^|\.)amazon\.jobs$/i.test(location.hostname)) hosts.push('amazon.jobs', 'amazon.com');
     // v17.80 (AIHawk's Workday notes): Workday mails its codes from <company>@myworkday.com, not the tenant host on screen.
     if (isWorkday()) hosts.push('myworkday.com');
+    // v17.87 (Okta, 9 Dec): Greenhouse mails its security codes from no-reply@us.greenhouse-mail.io (or eu.), not the board host on screen.
+    if (/(^|\.)greenhouse\.io$/i.test(location.hostname) || /greenhouse/i.test(location.search)) hosts.push('greenhouse-mail.io');
     // The employer's own domain too: the mail often comes from the company, not
     // from the ATS that rendered the page.
     const company = pageCompanyName();
