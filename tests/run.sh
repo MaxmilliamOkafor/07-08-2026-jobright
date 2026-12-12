@@ -51,7 +51,7 @@ const hooks = (m.content_scripts || []).find((c) => (c.js || []).includes('ua-pa
 hooks ? ok('ua-page-hooks declared') : no('ua-page-hooks.js content script missing');
 hooks && hooks.world === 'MAIN' ? ok('ua-page-hooks runs in the MAIN world') : no('ua-page-hooks must set "world": "MAIN" or it cannot override the page\'s confirm()');
 hooks && hooks.run_at === 'document_start' ? ok('ua-page-hooks runs at document_start') : no('ua-page-hooks must run at document_start');
-csJs.indexOf('ua-enhancement.js') <= 2 ? ok('ua-enhancement runs early') : no('ua-enhancement must be an early content script');
+csJs.filter((j) => j !== 'autofill-coordinator.js').indexOf('ua-enhancement.js') <= 2 ? ok('ua-enhancement runs early') : no('ua-enhancement must be an early content script');
 (m.side_panel || {}).default_path === 'ua-queue.html' ? ok('side panel wired to the queue manager') : no('side_panel.default_path');
 for (const perm of ['storage', 'tabs', 'scripting', 'sidePanel', 'alarms', 'contextMenus'])
   (m.permissions || []).includes(perm) ? ok('permission: ' + perm) : no('permission missing: ' + perm);
@@ -116,6 +116,14 @@ node tests/v1772.test.js "$EXT" || fails=$((fails + 1))
 step "Workday: submitted pages, duplicate languages/websites, end before start (v17.70)"
 node tests/v1770.test.js "$EXT" || fails=$((fails + 1))
 node tests/v1771.test.js "$EXT" || fails=$((fails + 1))
+node tests/v1780.test.js "$EXT" || fails=$((fails + 1))
+node tests/v1781.test.js "$EXT" || fails=$((fails + 1))
+node tests/v1782.test.js "$EXT" || fails=$((fails + 1))
+node tests/v1783.test.js "$EXT" || fails=$((fails + 1))
+node tests/v1785.test.js "$EXT" || fails=$((fails + 1))
+node tests/v1786.test.js "$EXT" || fails=$((fails + 1))
+node tests/v1787.test.js "$EXT" || fails=$((fails + 1))
+node tests/v1788.test.js "$EXT" || fails=$((fails + 1))
 
 step "Queue engine (service worker)"
 node tests/orchestrator.test.js "$EXT/ua-orchestrator.js" || fails=$((fails + 1))

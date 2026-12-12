@@ -101,6 +101,9 @@
       if (!asksForIt(keys)) return cb === undefined ? rawGet(keys) : rawGet(keys, cb);
       const p = new Promise((res) => rawGet(keys, (d) => res(d || {}))).then(async (d) => {
         if (Object.prototype.hasOwnProperty.call(d, 'autofillEnabled') && !(await allowedAsync())) return Object.assign({}, d, { autofillEnabled: false });
+        // v17.83: on Workday with no SpeedyApply profile the Workday engine fills every
+        // step; the add-on only pressed Next under it (ua-enhancement.js decides).
+        if (d.autofillEnabled === true && TOP && typeof window.__uaSaAddonAllowed === 'function' && !(await window.__uaSaAddonAllowed())) return Object.assign({}, d, { autofillEnabled: false });
         return d;
       });
       if (typeof cb === 'function') { p.then((d) => cb(d)); return undefined; }
@@ -140,11 +143,22 @@
   if (window.__uaNoSaStatus) return;
   window.__uaNoSaStatus = true;
   const zap = () => { try { const b = document.getElementById('sa-status'); if (b) b.remove(); } catch (_) {} };
+  /* v17.85 — live Greenhouse (job-boards.greenhouse.io) and other React/Remix
+     pages replace <body> and <head> when they hydrate. The observer was on the
+     old <body> and the style rule in the old <head>, so on those pages the box
+     came back ("6 required fields need you" over a form that was filled). Now
+     the observer follows <body> when it is replaced, and a light timer catches
+     anything that slips through. */
+  let watched = null, mo = null;
   const watch = () => {
     if (!document.body) return false;
     zap();
-    try { new MutationObserver(zap).observe(document.body, { childList: true }); } catch (_) {}
+    if (watched !== document.body) {
+      try { if (mo) mo.disconnect(); mo = new MutationObserver(zap); mo.observe(document.body, { childList: true }); watched = document.body; } catch (_) {}
+    }
     return true;
   };
   try { if (!watch()) document.addEventListener('DOMContentLoaded', watch, { once: true }); } catch (_) {}
+  try { new MutationObserver(watch).observe(document.documentElement, { childList: true }); } catch (_) {}
+  try { setInterval(watch, 700); } catch (_) {}
 })();

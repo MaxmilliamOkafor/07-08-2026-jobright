@@ -1445,6 +1445,34 @@
     }
     return facts || DEFAULTS.cover;
   }
+  /* Salary currency: the money of the country you live in (Ireland → Euro).
+     v17.83: "Salary Expectation in Local Currency" as a custom dropdown of
+     currencies (Euro, Pound Sterling, Irish Pound, …) was answered with the salary
+     figure, 60000, which no option matches, and the required field stayed empty.
+     A plain <select> already got the currency; custom dropdowns and the Workday
+     engine now do too. "Irish Pound" is not Pound Sterling. */
+  function profileCurrency(p) {
+    const c = String((p && p.country) || DEFAULTS.country || '').toLowerCase();
+    return /united kingdom|\buk\b|britain|england|scotland|wales|northern ireland/.test(c) ? 'gbp' : /united states|\busa?\b|america/.test(c) ? 'usd'
+      : /switzerland/.test(c) ? 'chf' : /poland/.test(c) ? 'pln' : 'eur';
+  }
+  const CURRENCY_NAME = { eur: 'Euro', gbp: 'Pound Sterling', usd: 'US Dollar', chf: 'Swiss Franc', pln: 'Polish Zloty' };
+  const CURRENCY_OPTION_RE = {
+    eur: [/\beur\b|\beuros?\b|€/i],
+    gbp: [/\bgbp\b|pound sterling|british pound|£/i, /^(uk )?pounds?\b/i],
+    usd: [/\busd\b|\bu\.?s\.? dollars?\b|united states dollars?|us\$/i, /^dollars?\b|^\$/i],
+    chf: [/\bchf\b|swiss franc/i],
+    pln: [/\bpln\b|zloty|złoty/i],
+  };
+  function currencyOption(opts, p, textOf) {
+    for (const rx of CURRENCY_OPTION_RE[profileCurrency(p)] || []) {
+      const hit = (opts || []).find((o) => rx.test(String(textOf(o) || '').trim()));
+      if (hit) return hit;
+    }
+    return null;
+  }
+  // A question that asks WHICH currency (not how much), on a control that offers choices.
+  const CURRENCY_Q_RE = /\bcurrenc(y|ies)\b/i;
   // Salary in a free-text box with no figure in your profile: "Negotiable", unless the question asks for a number.
   const SALARY_NEGOTIABLE = 'Negotiable — in line with the market rate for this role';
   const SALARY_Q_RE = /\b(salary|compensation|remuneration|pay expectations?|desired pay|expected pay|pay range)\b/i;
@@ -1625,10 +1653,30 @@
   const OTHER_OPTION_RE = /^\s*(other|others|other country|other location|not listed|none of the above|elsewhere|rest of (the )?world)\s*(\(.*\))?\s*$/i;
   function otherOptionFor(opts, lbl, p, el) {
     try {
+      /* v17.85 — "Are you currently employed by (None of the above / SAP company /
+         SAP partner)?": your employer is not in the list (the matchers would have
+         picked it), so "None of the above". */
+      if (/\b(currently )?(employed|working|work) (by|for|at)\b|\baffiliat\w* with\b|\bemployee of\b/i.test(String(lbl || ''))) {
+        const none = opts.find((o) => /^\s*(none( of (the )?(above|these))?|neither|not applicable)\b/i.test(o.text || ''));
+        if (none) return none;
+      }
       const known = String(guessFieldValue(lbl, p, el) || '').trim();
       if (!known || /^(yes|no|true|false|n\/a)$/i.test(known)) return null;
       return opts.find((o) => OTHER_OPTION_RE.test(o.text || '')) || null;
     } catch (_) { return null; }
+  }
+  /* v17.85 — "Dublin, Ireland", not "Dublin, Dublin": the state/region only
+     where it is part of an address people write (US, Canada, Australia). */
+  function placeAnswer(p) {
+    p = p || {};
+    const city = String(p.city || '').trim();
+    if (!city) return '';
+    const st = String(p.state || p.region || '').trim();
+    const co = String(p.country || DEFAULTS.country || '').trim();
+    const parts = [city];
+    if (st && st.toLowerCase() !== city.toLowerCase() && /^(us|usa|united states|canada|australia)/i.test(co)) parts.push(st);
+    if (co && co.toLowerCase() !== city.toLowerCase()) parts.push(co);
+    return parts.join(', ');
   }
   function guessValue(label, p) {
     // Trimmed: "Name*" became "name " and missed ^name$ — Ashby's required
@@ -1636,6 +1684,11 @@
     const l = (label || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
     // v17.67 — a yes/no question that mentions a place is not asking for the place.
     const yn = isYesNoLocationQuestion(label);
+    /* v17.85 — export-control follow-up: "In which country did you obtain
+       citizenship, nationality, or permanent residency first?" only applies with
+       a second citizenship; with one, N/A. */
+    if (/\b(which|what) country\b[^?]{0,60}\b(citizenship|nationality|residen\w*)\b[^?]{0,40}\bfirst\b/.test(l) &&
+        !String(p.second_nationality || p.nationality2 || p.second_citizenship || '').trim()) return 'N/A';
     // "What state do you reside in?" is a value question; it kept coming back
     // "Yes" from a fuzzy saved-answer match, so answer it properly and early.
     if (/what state|which state|state do you (reside|live)|state you (reside|live)|state of (residence|resident)|home state|state province/.test(l))
@@ -1644,12 +1697,14 @@
     if (/last.?name|family.?name|surname/.test(l)) return p.last_name || p.lastName || '';
     if (/middle.?name/.test(l)) return p.middle_name || '';
     if (/preferred.?name|nick.?name/.test(l)) return p.preferred_name || p.first_name || '';
-    if (/full.?name|your name|^name$/.test(l) && !/company|last|first|user/.test(l)) return `${p.first_name || ''} ${p.last_name || ''}`.trim();
+    if (/full.?name|your name|^name$|\blegal name\b/.test(l) && !/company|last|first|user/.test(l)) return `${p.first_name || ''} ${p.last_name || ''}`.trim();
     if (/\bemail\b/.test(l)) return p.email || '';
     // Exclude "Phone Extension" — it was matching the generic phone regex and getting
     // the FULL phone number stuffed into it too (Workday then displayed the number
     // twice: "087 426 1508 x087 426 1508 (Mobile)"). Extension should stay blank.
     if (/phone|mobile|cell|telephone/.test(l) && !/ext(ension)?\b/.test(l)) return p.phone || '';
+    // v17.85 — "Where are you based (country and city)?" (Teamtailor): both.
+    if (/\bcountry\b/.test(l) && /\bcity\b/.test(l) && /\b(where|based|located|live|location|reside)\b/.test(l)) return placeAnswer(p);
     if (!yn && /^city$|\bcity\b|current.?city/.test(l)) {
       // SmartRecruiters uses "City, Region, Country" format for city fields
       if (/smartrecruiters/i.test(location.href) && p.city) {
@@ -1671,7 +1726,9 @@
     // wrote the street into both lines (Oracle showed it twice).
     if (/address\s*(line\s*)?2\b|\bline\s*2\b/.test(l)) return p.address_line_2 || p.address2 || '';
     if (!yn && /address|street/.test(l)) return p.address || '';
-    if (!yn && /location|where.*(you|do you).*(live|located|reside|based)/.test(l)) return p.city ? `${p.city}, ${p.state || ''}`.trim().replace(/,$/, '') : '';
+    // v17.85 — "Where do you plan on working from (for payroll tax purposes)?" (Ashby).
+    if (/where (do|will|would) you (plan (on|to) )?(be )?work(ing)? from|payroll tax/.test(l)) return placeAnswer(p);
+    if (!yn && /location|where.*(you|do you).*(live|located|reside|based)/.test(l)) return placeAnswer(p);
     if (/linkedin/.test(l)) return p.linkedin_profile_url || p.linkedin || '';
     if (/github/.test(l)) return p.github_url || p.github || '';
     if (/website|portfolio|personal.?url/.test(l)) return p.website_url || p.website || '';
@@ -1710,7 +1767,16 @@
     // (e.g. a "yourname.org" website hint) and stuff the company name into them.
     // "References (Name, Company, and Contact Info)" is not your employer: it got "Meta".
     if (/\b(references?|referees?)\b/.test(l) && !/number|phone|email/.test(l)) return 'Available upon request';
-    if (/company|employer|current.?company/.test(l)) return p.current_company || p.company || '';
+    /* v17.85 — a restriction question that names your employer is still a
+       restriction question. "Are you subject to any employment agreements and/or
+       post-employment restrictions with your current employer…?" was answered
+       with your company's name here; no option matched it and the dropdown fell
+       back to its first option, Yes (live GitLab form). The No rule further down
+       never ran. */
+    if (/post.?employment|employment agreements?|non.?compet|non.?solicit|restrictive.?covenant/.test(l)) return 'No';
+    // A Yes/No question that mentions a company ("Have you previously worked for
+    // this company?") is not asking for its name: the rules below answer it.
+    if (/company|employer|current.?company/.test(l) && !looksLikeYesNoQuestion(label)) return p.current_company || p.company || '';
     // CRITICAL: these were \bfrom\b / \bto\b — matching the word "from"/"to" ANYWHERE
     // in a label, which fired on completely unrelated questions like "Are you willing
     // TO relocate?" (turning a Yes/No question into a wrong end-date value) before the
@@ -1822,7 +1888,7 @@
        with your address line 2 (a town name), and "unit" sits inside
        "opportunity" and "community". */
     if ((/address.?(line)?.*2/.test(l) || /\b(apt|suite|unit|apartment|floor|building)\b/.test(l)) && !looksLikeOpenQuestion(label)) return p.address_line_2 || '';
-    if (/city.*(state|region)|location.*(city|metro)|current.?location|based.?in/.test(l)) return p.city ? `${p.city}, ${p.state || ''}`.trim().replace(/,$/, '') : '';
+    if (/city.*(state|region)|location.*(city|metro)|current.?location|based.?in/.test(l)) return /city.*(state|region)/.test(l) ? (p.city ? `${p.city}, ${p.state || ''}`.trim().replace(/,$/, '') : '') : placeAnswer(p);
     if (/notice.?period|how.*soon|days.?notice/.test(l)) return p.notice_period || DEFAULTS.notice;
     if (/visa.?status|immigration.?status|work.?status/.test(l)) return p.visa_status || DEFAULTS.authorized;
     if (/skills|technical.?skills|key.?skills/.test(l)) return p.skills || '';
@@ -1954,6 +2020,16 @@
     // dropdown, dropping it lets the option matcher choose a real option instead.
     if (/^(yes|no|y|n|true|false)$/i.test(v) && !looksLikeYesNoQuestion(q)) {
       if (!isFreeTextControl(el)) return '';
+      /* v17.85 — "Please elaborate on your experience building software in AWS
+         (with Terraform)" got "N/A". A request to describe your experience gets
+         what your profile shows about it (see elaborateAnswer). */
+      {
+        const ask = /^\s*(please\s+)?(elaborate|describe|tell us|explain|walk us through|share)\b[^?]{0,40}\b(your|you)\b/i.exec(String(label || ''));
+        if (ask) {
+          const topic = String(label).replace(/^\s*(please\s+)?(elaborate|describe|tell us|explain|walk us through|share)\s+(on|about)?\s*(your\s+)?(experience\s+)?(with|in|of)?\s*/i, '').replace(/[?.*]+\s*$/, '').trim();
+          try { const e = elaborateAnswer(topic.slice(0, 140), p); if (e) return e; } catch (_) {}
+        }
+      }
       return (PROSE_Q_RE.test(q) || CONDITIONAL_Q_RE.test(q) || NA_HINT_RE.test(q)) ? 'N/A' : '';
     }
     /* The message to the hiring team — see tailorCoverText. Naming the employer
@@ -2016,6 +2092,14 @@
        fuzzy pass over learned answers. The exact learned answer between them is
        not: the user answered that precise question themselves, and their word is
        final even on a knockout. See safeKnockoutAnswer. */
+    /* v17.85 — your name, email and phone come from your profile, never from a
+       fuzzy saved answer. On Ashby the phone box sits above the SMS-consent
+       question, its question text took that in, and a saved "Yes" was typed in
+       as the phone number. */
+    if (/^\s*(((legal|full|first|last|given|family|preferred)\s+)?name|e-?mail( address)?|(mobile |cell |tele)?phone( number)?|mobile)\s*\*?\s*$/i.test(String(label || ''))) {
+      const id = guessValue(label, p);
+      if (id) return refineAnswerForControl(id, label, p, el);
+    }
     const fromSaved = safeKnockoutAnswer(findSavedResponseMatch(questionText), questionText);
     /* An exact learned answer is final only when YOU gave it. Answers recorded
        before v17.4 include the automation's own fills (see _userTouched), so
@@ -2087,7 +2171,14 @@
      outrank the real value, so these seeds are not consulted at all; the profile
      (and its defaults) answer these questions. "visa status" is here too: it is
      a knockout, and the knockout decider answers it. */
-  const SEED_PROFILE_OWNED_RE = /^(current location|desired salary|expected salary|salary expectation|minimum salary|current salary|hourly rate|notice period|days notice required|highest degree|education level|field study|major|gpa|professional certifications|visa status)$/;
+  const SEED_PROFILE_OWNED_RE = /^(current location|desired salary|expected salary|salary expectation|minimum salary|current salary|hourly rate|notice period|days notice required|highest degree|education level|field study|major|gpa|professional certifications|visa status|compensation requirement|cover letter|why interested role|why want work here|tell about yourself|what makes unique candidate|anything else share)$/;
+  /* v17.85 — prose the PROFILE writes. The seeded cover letter ("I am excited to
+     apply for this role… meaningful impact from day one") matched "Cover Letter"
+     word for word, so it beat the letter built from your profile (v17.77) on
+     every form; the seeded "Why…?" and "Tell us about yourself" did the same.
+     A seed for these is never consulted: your own text, or the profile-built
+     answer, is used. An answer you saved yourself still wins. (The prose
+     entries are at the end of SEED_PROFILE_OWNED_RE above.) */
 
   function addSavedResponse(keywords, response, manual) {
     if (!keywords || !keywords.length || !response) return;
@@ -2372,6 +2463,13 @@
   function workAuthorisationAnswer(question) {
     const q = String(question || '').toLowerCase().replace(/\s+/g, ' ').trim();
     if (!q) return null;
+    /* v17.85 — export control and second citizenship are not right-to-work
+       questions. "Are you a citizen, national or permanent resident of Iran,
+       Cuba…?" and "Do you hold an ADDITIONAL citizenship…?" read as "can you
+       work here", and the option matcher turned the correct No into Yes (live,
+       on Fin's Greenhouse form). Their own rules answer them. */
+    if (EMBARGO_RE.test(q) && /\b(citizen|national|resident|residency|reside|live|lived|living|located|ordinarily)\b/.test(q)) return null;
+    if (ADDL_CITIZENSHIP_RE.test(q)) return null;
     const sponsorship = SPONSORSHIP_WORD_RE.test(q);
     const strong = AUTH_STRONG_RE.test(q);
     const eligibility = ELIGIBILITY_WORD_RE.test(q);
@@ -2383,7 +2481,7 @@
        strong phrase ("visa", "right to work", "citizenship") needs no such help. */
     if (!strong && !/\b(work|working|worked|employ\w*|job|jobs|role|position|hire[dsr]?|career|country|nationality)\b/.test(q)) return null;
     // And never hijack a different knockout that happens to share the vocabulary.
-    if (/\b(criminal|convict\w*|felony|misdemean\w*|debarr\w*|excluded by|non.?compete|restrictive covenant|terminated|dismissed|discharged|disciplin\w*|pending charges|drug (test|screen)|background check)\b/.test(q)) return null;
+    if (/\b(criminal|convict\w*|felony|misdemean\w*|debarr\w*|excluded by|non.?compete|non.?solicit\w*|post.?employment|employment agreements?|restrictive covenant|terminated|dismissed|discharged|disciplin\w*|pending charges|drug (test|screen)|background check)\b/.test(q)) return null;
     /* "Do you have any restrictions on your right to work in the UK?" has no
        sponsorship word in it, so it fell straight through to the plain
        eligibility answer — Yes — which tells the employer you ARE restricted.
@@ -2505,6 +2603,20 @@
         return /\b(cio|ciso|chief information( security)? officer)\b/.test(titles) && /\b(cio|ciso|information)\b/.test(q) ? 'yes' : 'no';
       }
     }
+    /* v17.86 — Okta (Greenhouse), live run 9 Dec 2026: both came back Yes.
+       "Do you have any family members / relatives or personal relationships at Okta or at any suppliers,
+        partners, or vendors that have a business relationship with Okta?"
+       "Do you have any outside business activity(ies) (advisory, consulting, or board roles, or side
+        businesses) that you would continue engaging in …?"
+       Conflict-of-interest questions are No unless your profile names one. */
+    {
+      const pp = _policyProfile || {};
+      const declared = String(pp.conflict_of_interest || pp.outside_activities || pp.relatives_at_company || '').trim();
+      if (/\b(family members?|relatives?|personal relationships?|close (personal )?relationships?|related to anyone)\b[^?]{0,80}\b(at|with|within|employed by|working (at|for))\b/.test(q) && !/\b(experience|managing|manage|build|built)\b[^?]{0,20}\brelationships?\b/.test(q))
+        return declared ? 'yes' : 'no';
+      if (/\b(outside|external|other|secondary)\s+(business|employment|work|activit\w*|interests?|engagements?)\b|\bside (business|hustle|job)s?\b|\bmoonlight\w*\b|\bconflicts? of interest\b|\b(board|advisory) (roles?|positions?|seats?|memberships?)\b[^?]{0,60}\b(continue|hold|currently|plan)\b/.test(q))
+        return declared ? 'yes' : 'no';
+    }
     // Workday's own careers site (Application Questions 1 of 2) left these on "Select One".
     if (/\bnon[- ]?(compete|competition|solicit\w*)\b|\brestrictive covenants?\b/.test(q)) return 'no';
     if (/\b(related to|relative of|family member of)\b[^?]{0,60}\b(employees?|officials?|officers?|directors?)\b|\b(relatives?|family members?)\b[^?]{0,40}\b(works?|working|employed)\b/.test(q)) return 'no';
@@ -2586,6 +2698,10 @@
       // worked for Acme before?", "previously been employed by Acme?".
       /have you (ever )?(previously )?worked (for|at) (?!an? |any )[^?]*\bbefore\b/, /(previously|ever) been employed (by|at|with)/,
       /criminal|convicted|felony|misdemeanor/, /non.?compete|restrictive.*covenant/,
+      // v17.85 — "Are you subject to any employment agreements and/or
+      // post-employment restrictions with your current employer…?" got Yes on a
+      // live GitLab form (it has "employment" in it, a yes-word elsewhere).
+      /post.?employment/, /non.?solicit/, /(subject to|bound by)\b[^?]{0,40}\b(agreements?|restrictions?|covenants?)\b/,
       /conflict.*interest/, /(family|relative).*work/, /ever.*(work|employ).*(for|with).*(us|this|company)/,
       /pending.*charges/, /terminated|fired|dismissed|discharged/, /debarred/
     ];
@@ -2673,10 +2789,7 @@
     }
     // Salary currency: the money of the country you live in.
     if (/\bcurrenc/.test(ql)) {
-      const c = String(p.country || DEFAULTS.country || '').toLowerCase();
-      const cur = /united kingdom|\buk\b|britain|england|scotland|wales/.test(c) ? 'gbp' : /united states|\busa?\b|america/.test(c) ? 'usd'
-        : /switzerland/.test(c) ? 'chf' : /poland/.test(c) ? 'pln' : 'eur';
-      const hit = opts.find((o) => new RegExp('\\b' + cur + '\\b|' + { eur: 'euro', gbp: 'pound', usd: 'dollar', chf: 'franc', pln: 'zloty|złoty' }[cur], 'i').test(o.text));
+      const hit = currencyOption(opts, p, (o) => o.text);
       if (hit) return hit;
     }
     if (/\bgross\b.*\bnet\b|\bnet\b.*\bgross\b/.test(ql)) { const g = opts.find((o) => /\bgross\b/i.test(o.text)); if (g) return g; }
@@ -3927,8 +4040,14 @@
     let peers = [];
     try {
       const name = el.getAttribute && el.getAttribute('name');
-      if (name) peers = deepAll(`input[type=checkbox][name="${CSS.escape(name)}"]`, 40).filter(isVisible);
+      if (name) peers = deepAll(`input[type=checkbox][name="${CSS.escape(name)}"]`, 120).filter(isVisible);
     } catch (_) {}
+    /* v17.85 — boxes that share one name ARE one question, however many options
+       it has. Lever's "Which languages do you speak?" has ~35, past the cap
+       below, so each box was taken for a separate required declaration and all
+       35 were ticked on a live Palantir form. The cap is for the container
+       guess only, where 40 boxes means the whole form was matched. */
+    if (peers.length >= 2) return peers;
     if (peers.length < 2) {
       let container = null;
       try { container = el.closest('fieldset,[role=group],.question,[class*="question" i],.form-group,.field,[class*="field" i],li'); } catch (_) {}
@@ -4428,7 +4547,10 @@
      it. Writing anything into one throws the application away as spam, with
      no error on screen. Checked here, at the one place every text write goes
      through, so no path in the automation can ever fill one. */
-  const TRAP_FIELD_RE = /\bhoney[\s_-]*pot\b|\bbot[\s_-]*(?:field|trap|check)\b|\bspam[\s_-]*(?:trap|check)\b|\brobots?\s+only\b|\bdo\s+not\s+(?:enter|fill|complete|change)[^.!?]{0,80}\b(?:human|person)\b|\bleave\s+(?:this\s+)?(?:field|input|box)?\s*(?:blank|empty)\b|\bif\s+you\s+are\s+(?:a\s+)?human\b/i;
+  /* v17.80: two traps AIHawk met on real forms, known by id or name alone: Workday's
+     hidden `beecatcher` (name "website", "This input is for robots only") and BambooHR's
+     `#nickname_hpcsaf` ("Please leave this field blank"). */
+  const TRAP_FIELD_RE = /\bbeecatcher\b|_hpcsaf\b|\bhpcsaf\b|\bhoney[\s_-]*pot\b|\bbot[\s_-]*(?:field|trap|check)\b|\bspam[\s_-]*(?:trap|check)\b|\brobots?\s+only\b|\bdo\s+not\s+(?:enter|fill|complete|change)[^.!?]{0,80}\b(?:human|person)\b|\bleave\s+(?:this\s+)?(?:field|input|box)?\s*(?:blank|empty)\b|\bif\s+you\s+are\s+(?:a\s+)?human\b/i;
   function isTrapField(el) {
     try {
       if (!el || !el.getAttribute) return false;
@@ -4440,8 +4562,13 @@
       if (TRAP_FIELD_RE.test(corpus)) return true;
       // The classic shape: kept out of reach of people on purpose — no tab stop,
       // hidden from assistive tech, and not something the form says is required.
+      /* v17.85 — autocomplete="off" is no longer required for this. Workable's
+         form carries hidden city / postcode / country catchers of exactly this
+         shape (for the browser's own autofill), and merges whatever lands in
+         them into the address: "Dublin, D02 X285, Ireland" was appended to the
+         address three times over. */
       if (el.getAttribute('tabindex') === '-1' && el.getAttribute('aria-hidden') === 'true' && !el.required &&
-          el.getAttribute('autocomplete') === 'off') return true;
+          el.tagName !== 'SELECT') return true;
     } catch (_) {}
     return false;
   }
@@ -4977,17 +5104,49 @@
     } catch (_) {}
     return false;
   }
+  const RESUME_PARSER_RE = /\bauto-?fill\b|\bimport\s+(your\s+)?(r[ée]sum[ée]|cv)\b|\b(r[ée]sum[ée]|cv)\s+import\b|\bparse\b|fill\s+(out\s+)?(the\s+|your\s+|this\s+)?(application|form)\s+(with|from)/i;
+  function isResumeParserInput(el) {
+    try {
+      const own = [el.name, el.id, el.getAttribute('aria-label'), el.getAttribute('data-testid'), getLabel(el)].join(' ');
+      if (/_systemfield_resume\b/i.test(own)) return false;
+      if (RESUME_PARSER_RE.test(own)) return true;
+      // The nearest block that says what the box is for (a heading or a button beside it).
+      let scope = el.parentElement;
+      for (let up = 0; up < 3 && scope; up++, scope = scope.parentElement) {
+        const t = (scope.innerText || scope.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!t) continue;
+        if (t.length > 160) break;
+        return RESUME_PARSER_RE.test(t);
+      }
+    } catch (_) {}
+    return false;
+  }
   function resumeFileInputs() {
     const all = deepAll('input[type="file"]', 60);
     const found = all.filter((el) => {
       if (isCoverLetterSlot(el)) return false;
+      /* v17.85 — data-ui / data-qa too: Workable's CV box is <input data-ui="resume">
+         with a generated id and a label that reads "SVGs not supported by this
+         browser". Nothing else on it says CV, so no CV field was found and the
+         required file stayed empty. */
       const hay = [el.name, el.id, el.accept, el.getAttribute('aria-label'),
-        el.getAttribute('data-automation-id'), el.getAttribute('data-testid'), getLabel(el)].join(' ');
+        el.getAttribute('data-automation-id'), el.getAttribute('data-testid'),
+        el.getAttribute('data-ui'), el.getAttribute('data-qa'), getLabel(el)].join(' ');
       if (RESUME_FIELD_RE.test(hay)) return true;
       // An unlabelled file input inside an upload area still counts.
       try { return !!el.closest('[class*="upload" i],[class*="dropzone" i],[class*="attach" i],[class*="resume" i],[class*="file" i]'); }
       catch (_) { return false; }
     });
+    /* v17.80 — a parser's box, not the CV field (AIHawk's Ashby notes, seen on real
+       forms): Ashby's first file input is "Autofill from resume", and the real field
+       is #_systemfield_resume after it. The CV went into the first one that took it,
+       Ashby filled fields from it, and the required "Resume" stayed empty. Workable's
+       "Autofill application" / "Import resume from" are the same kind. When a real CV
+       field is there, the parser boxes are left alone; alone, one is still used. */
+    if (found.length > 1) {
+      const real = found.filter((el) => !isResumeParserInput(el));
+      if (real.length) return real;
+    }
     if (found.length) return found;
     /* Google Careers: "Upload your résumé*" over one bare <input type=file>
        (accept=".pdf,.docx", generated class names, no label of its own). The
@@ -5021,6 +5180,20 @@
       if (!/[\w)]\.(pdf|docx?|rtf|txt|odt)\b/i.test(t)) continue;
       if (HINT_RE.test(t)) continue;
       if (isCoverLetterSlot(c)) continue;   // a cover letter on file is not a CV
+      return true;
+    }
+    /* v17.85 — Dropzone (Teamtailor). After a file is added Dropzone swaps in a
+       fresh, empty input and draws the file as a plain link inside the upload
+       box, which it marks dz-max-files-reached / dz-started. The upload went
+       through and was read as "never acknowledged". The box must name the CV,
+       hold a document's file name, and show no upload error. */
+    for (const z of deepAll('[class*="dz-max-files-reached"],[class*="dz-started"],.dz-preview.dz-success,.dz-preview.dz-complete', 20)) {
+      const box = (z.closest && z.closest('[data-controller*="upload" i],.dropzone,form')) || z;
+      const t = ((z.textContent || '') + ' ' + (box === z ? '' : '')).replace(/\s+/g, ' ');
+      if (t.length > 600) continue;
+      if (!/[\w)]\.(pdf|docx?|rtf|txt|odt|pages)\b/i.test(t)) continue;
+      if (/\b(error|failed|too big|can.?t upload|not allowed|responded with)\b/i.test(t)) continue;
+      if (!/\b(cv|r[ée]sum[ée]|curriculum|lebenslauf)\b/i.test(t) || /\bcover\b/i.test(t)) continue;
       return true;
     }
     return false;
@@ -5507,7 +5680,8 @@
 
     const norm = (t) => String(t).replace(/\s+/g, ' ').trim().toLowerCase();
     const isPlaceholder = (t) => /^(select|choose|pick|--|—|none|please select|n\/a|no selection|not selected)\b/i.test(t);
-    const real = opts.filter(o => !isPlaceholder(comboText(o)));
+    // v17.85 — "N/A" is a real answer when it is the one we want (see guessValue).
+    const real = opts.filter(o => !isPlaceholder(comboText(o)) || (/^n\/?a$/.test(want) && /^\s*n\/a\s*$/i.test(comboText(o))));
     let pick = null;
 
     /* A years dropdown is a RANGE list, and the plain matchers cannot read one:
@@ -5539,6 +5713,21 @@
         const i = optionIndexForDecision(texts, decision, qFull);
         if (i >= 0) pick = real[i];
       }
+    }
+    /* v17.85 — options that are whole sentences ("I am authorised to work in the
+       country which this role is located (citizen, permanent resident etc)",
+       "My current work authorisation requires sponsorship…"): your stance is
+       that you can work here without sponsorship, so the option saying so. */
+    /* Only when no option opens with Yes / No: on "Will you require sponsorship?"
+       with "No" / "Yes, EU Blue Card" / … a leading "Yes" means you NEED a visa
+       (live GitLab form), and the stance matcher reads it the other way. */
+    if (!pick && qFull.trim() && !real.some(o => /^\s*(yes|no)\b/i.test(comboText(o)))) {
+      try {
+        if (workAuthorisationAnswer(qFull)) {
+          const wi = workAuthOptionIndex(real.map(o => comboText(o).toLowerCase()));
+          if (wi >= 0) pick = real[wi];
+        }
+      } catch (_) {}
     }
     const isYearsQ = !pick && YEARS_Q_RE.test(qFull);
     if (isYearsQ) {
@@ -5584,6 +5773,25 @@
             if (n > best) { best = n; if (n) pick = o; }
           }
         }
+      }
+    }
+    /* v17.85 — "Current Location" as a list of countries: your city ("Dublin,
+       Dublin") matched none of them and the required field stayed empty. */
+    if (!pick && /\b(location|country|where (are|do) you (currently )?(based|live|reside)|based in|reside|residence)\b/i.test(qFull) &&
+        !/\b(citizen|nationalit|passport|birth|relocat|willing|prefer|office|sponsor|visa|authori)\w*/i.test(qFull)) {
+      try {
+        const pr = await getProfile();
+        const c = norm(String((pr && pr.country) || DEFAULTS.country || ''));
+        const al = { 'united kingdom': ['united kingdom', 'uk', 'great britain', 'england'], 'united states': ['united states', 'usa', 'us', 'united states of america'], 'ireland': ['ireland', 'republic of ireland'] }[c] || [c];
+        if (c) pick = real.find(o => al.includes(norm(comboText(o)).replace(/[.]/g, ''))) || null;
+      } catch (_) {}
+    }
+    /* v17.85 — "How did you hear about this job?" with no LinkedIn option: a job
+       found on LinkedIn was on a job board; then social media; then Other. */
+    if (!pick && /\bhow did you (hear|find|learn|come across)\b|\bwhere did you (hear|see|find)\b|\b(referral |application |candidate )?source\b/i.test(qFull)) {
+      for (const re of [/linkedin/i, /^job ?boards?\b|\bjob (board|site|website|posting)s?\b|online job/i, /social/i, /^other\b/i]) {
+        pick = real.find(o => re.test(comboText(o))) || null;
+        if (pick) break;
       }
     }
     // Demographic questions: never invent a specific answer — decline instead.
@@ -5671,6 +5879,8 @@
       const rsInput = reactSelectControl(combo) ? (reactSelectControl(combo).querySelector('input') || combo) : combo;
       const required = isFieldRequired(combo) || isFieldRequired(rsInput) || /\*/.test(q);
       let guess = q ? guessFieldValue(q, profile, combo) : '';
+      // v17.83: a dropdown asking for a currency gets one, not the salary figure.
+      if (q && CURRENCY_Q_RE.test(q)) guess = CURRENCY_NAME[profileCurrency(profile || _policyProfile)] || guess;
       // Nothing resolved on a Yes/No question: decided by meaning, so a required one
       // is not handed to the first-option fallback (always "Yes"). See choiceByMeaning.
       if (!guess && q && looksLikeYesNoQuestion(q)) {
@@ -5956,6 +6166,28 @@
   function isSafeJobUrl(u) {
     try { const p = new URL(String(u)).protocol; return p === 'http:' || p === 'https:'; } catch (_) { return false; }
   }
+  function postingKey(u) {
+    /* v17.81 — one Workday job under many links (AIHawk's key.sql, MIT): with or
+       without the language or the city in the path, on any wdN shard, on
+       myworkdaysite.com, and with /apply or /apply/applyManually after it. The
+       company and the requisition id at the end ARE the job, so two links to it
+       are one job: never queued twice, never applied to twice. Any other site: ''. */
+    let x;
+    try { x = new URL(String(u || '').trim()); } catch (_) { return ''; }
+    const host = x.hostname.toLowerCase().replace(/^www\./, '');
+    const path = x.pathname.replace(/\/+$/, '').replace(/\/apply(\/(applyManually|autofillWithResume|useMyLastApplication))?$/i, '').replace(/\/(applyManually|application)$/i, '');
+    const req = /\/job\/(?:.*\/)?[^/]*_([^_/]+)$/i.exec(path);
+    if (!req) return '';
+    let m = /^([a-z0-9-]+)(?:\.wd\d+)?\.myworkdayjobs\.com$/.exec(host);
+    if (m) return 'workday:' + m[1] + ':' + req[1].toLowerCase();
+    if (/^wd\d+\.myworkdaysite\.com$/.test(host)) {
+      const t = /\/recruiting\/([^/]+)\//i.exec(path);
+      if (t) return 'workday:' + t[1].toLowerCase() + ':' + req[1].toLowerCase();
+    }
+    return '';
+  }
+  const jobIdentity = (u) => postingKey(u) || normalizeUrl(u);
+
   function normalizeUrl(u) {
     if (!u) return '';
     let s = String(u).trim().replace(/^[\s"'<([]+/, '').replace(/[)\]}>"'.,;]+$/, '');
@@ -5973,7 +6205,7 @@
   }
   async function addJob(url, title, meta) {
     url = normalizeUrl(url);
-    if (!url || !isSafeJobUrl(url) || queue.some(j => normalizeUrl(j.url) === url)) return;
+    if (!url || !isSafeJobUrl(url) || queue.some(j => normalizeUrl(j.url) === url || jobIdentity(j.url) === jobIdentity(url))) return;
     queue.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), url, title: title || shortUrl(url), status: 'pending', addedAt: Date.now(), jobBoard: detectJobBoard(url), companyName: meta?.companyName || '', error: null, startedAt: null, completedAt: null, duration: null, ...(meta || {}) });
     await saveQ(); renderQ(); updateCtrl();
   }
@@ -6017,26 +6249,86 @@
   }
   // Pull the job URL out of a row however it was written: its own column, a bare URL
   // in any cell, a link with surrounding punctuation, or a hostname with no scheme.
-  function urlFromCsvRow(row) {
-    for (const raw of row) {
-      const cell = String(raw == null ? '' : raw).trim();
+  function urlFromCsvRow(row, urlIdx, skip) {
+    if (urlIdx != null && row[urlIdx] != null) {
+      const cell = String(row[urlIdx]).trim();
+      const m = cell.match(/https?:\/\/[^\s,"'<>)\]]+/i);
+      const u = m ? normalizeUrl(m[0]) : normalizeUrl(cell);
+      if (u && /^https?:\/\/[^/]+\./i.test(u)) return u;
+    }
+    for (let i = 0; i < row.length; i++) {
+      if (i === urlIdx || (skip && skip.includes(i))) continue;
+      const cell = String(row[i] == null ? '' : row[i]).trim();
       if (!cell) continue;
       const m = cell.match(/https?:\/\/[^\s,"'<>)\]]+/i);
-      if (m) { const u = normalizeUrl(m[0]); if (u) return u; }
-      const u = normalizeUrl(cell);
-      if (u && /^https?:\/\/[^/]+\./i.test(u)) return u;
+      let u = m ? normalizeUrl(m[0]) : '';
+      if (!u) { u = normalizeUrl(cell); if (!(u && /^https?:\/\/[^/]+\./i.test(u))) u = ''; }
+      if (u && !isNonJobUrl(u)) return u;
     }
     return '';
   }
-  function parseCSV(t) {
-    const text = String(t || '').replace(/^﻿/, '');   // strip Excel's BOM
-    const rows = parseCsvRows(text, sniffDelimiter(text));
-    const out = [];
-    for (const r of rows) {
-      const u = urlFromCsvRow(r);
-      if (u && isSafeJobUrl(u) && !out.includes(u)) out.push(u);
+  /* v17.85 — which column holds the job. A real export usually has more than one
+     link per row: the posting, the company website, the company's LinkedIn page.
+     The last header that said "url" used to win ("Job URL, Company URL" queued the
+     company's homepage), and the sidebar took the first link in the row. Now the
+     posting column is scored, company/profile columns are never read for the job
+     link, and a link that is plainly not a posting (a bare homepage, a LinkedIn
+     company or person page, a search page) is skipped when a row is scanned. */
+  function csvHeaderMap(cells) {
+    const map = { url: null, title: null, company: null, skip: [], hasHeader: false };
+    let best = 0;
+    (cells || []).forEach((raw, i) => {
+      const c = String(raw == null ? '' : raw).trim().toLowerCase();
+      if (!c || /^https?:/i.test(c) || /^[\w-]+(\.[\w-]+)+\//.test(c)) return;
+      const jobWord = /\b(job|jobs|apply|application|posting|vacancy|listing|position|role|opening)\b/.test(c);
+      const notJob = !jobWord && /\b(company|companies|employer|organi[sz]ation|website|homepage|home page|domain|logo|linkedin|glassdoor|crunchbase|twitter|facebook|instagram|profile|recruiter|hiring manager|contact|email|e-mail|avatar|image|photo|source)\b/.test(c);
+      if (notJob) map.skip.push(i);
+      if (/\b(url|urls|link|links|href|apply)\b/.test(c) || /^(job|posting|listing)$/.test(c)) {
+        map.hasHeader = true;
+        if (!notJob) { const s = 1 + (jobWord ? 2 : 0); if (s > best) { best = s; map.url = i; } }
+        return;
+      }
+      if (map.title == null && /\b(title|position|role)\b/.test(c) && !/\b(id|level|type|category|function|department|company|count|number|status|date|seniority)\b/.test(c)) { map.title = i; map.hasHeader = true; return; }
+      if (map.company == null && /\b(company|employer|organi[sz]ation)\b/.test(c) && !/\b(url|link|website|linkedin|size|industry|id|logo|type|location|domain|description|rating|stage|funding|headcount|employees|sector|hq)\b/.test(c)) { map.company = i; map.hasHeader = true; return; }
+      if (/^(status|date|location|salary|notes?|source|applied|date applied|posted|description|seniority|level|type|remote)$/.test(c)) map.hasHeader = true;
+    });
+    return map;
+  }
+  function isNonJobUrl(u) {
+    let x;
+    try { x = new URL(u); } catch (_) { return true; }
+    const host = x.hostname.toLowerCase().replace(/^www\./, '');
+    const path = x.pathname.replace(/\/+$/, '');
+    if (!path && !x.search) return true;                                   // a bare homepage
+    if (/(^|\.)linkedin\.com$/.test(host) && /^\/(company|in|school|pub|feed|showcase|groups|posts)(\/|$)/i.test(path)) return true;
+    if (/(^|\.)(google|bing|duckduckgo|yahoo)\.[a-z.]+$/.test(host) && /^\/(search|html)?$/i.test(path)) return true;
+    if (/(^|\.)(crunchbase\.com|twitter\.com|x\.com|facebook\.com|instagram\.com|youtube\.com|tiktok\.com|github\.com)$/.test(host)) return true;
+    if (/(^|\.)glassdoor\.[a-z.]+$/.test(host) && /\/(Overview|Reviews|Salary|Salaries|Interview)\b/i.test(path)) return true;
+    return false;
+  }
+  /* parseCSV(t) -> job URLs. parseCSV.rows(t) -> [{url,title,company}] and
+     whether the file had a header (a real export, so no loose link scan). */
+  function parseCsvJobs(t) {
+    let text = String(t || '').replace(/^﻿/, '');   // strip Excel's BOM
+    const sep = /^sep=(.)\r?\n/i.exec(text);
+    if (sep) text = text.slice(sep[0].length);
+    const rows = parseCsvRows(text, sep ? sep[1] : sniffDelimiter(text));
+    const out = [], seen = new Set();
+    if (!rows.length) return { jobs: out, hasHeader: false };
+    const map = csvHeaderMap(rows[0]);
+    let hasHeader = map.hasHeader;
+    if (!hasHeader && !urlFromCsvRow(rows[0]) && rows.length > 1) hasHeader = true;
+    if (!hasHeader) map.skip = [];
+    for (const r of (hasHeader ? rows.slice(1) : rows)) {
+      const u = urlFromCsvRow(r, map.url, map.skip);
+      if (!u || !isSafeJobUrl(u) || seen.has(u)) continue;
+      seen.add(u);
+      out.push({ url: u, title: map.title != null ? String(r[map.title] || '').trim() : '', company: map.company != null ? String(r[map.company] || '').trim() : '' });
     }
-    return out;
+    return { jobs: out, hasHeader };
+  }
+  function parseCSV(t) {
+    return parseCsvJobs(t).jobs.map(j => j.url);
   }
 
   // ===================== ATS =====================
@@ -6290,6 +6582,7 @@
   async function fallbackFill__impl() {
     LOG('Fallback fill starting — catching missed fields');
     await replacePlaceholderEmails();
+    untickResumeParseOption();
     const p = await getProfile();
     await loadAnswerBank();
     let filled = 0;
@@ -6582,7 +6875,11 @@
 
   // ===================== SUCCESS / FAILURE / STABILITY DETECTION =====================
   // (Robustness techniques adapted from the OptimHire auto-applier for 100% reliability.)
-  const SUCCESS_TEXT_RE = /application\s+(was\s+)?(submitted|received|complete)|thank\s+you\s+for\s+(applying|your\s+(job\s+)?application|your\s+interest)|we['’]ve\s+received\s+your\s+application|we\s+have\s+received\s+your\s+(job\s+)?application|your\s+application\s+has\s+been\s+(received|submitted)|application\s+successful|you['’]ve\s+applied|you['’]re\s+all\s+set|application\s+is\s+under\s+review/i;
+  /* v17.80 (from AIHawk's site notes, feder-cr/Jobs_Applier_AI_Agent, MIT): Ashby's real
+     confirmation reads "Your application was successfully submitted", which the
+     words in between kept from matching; Recruitee, Teamtailor and Breezy confirm in
+     the company's language ("Danke für deine Bewerbung!", "Hemos recibido tu solicitud"). */
+  const SUCCESS_TEXT_RE = /application\s+(was\s+|has\s+been\s+)?(successfully\s+)?(submitted|received|complete)|danke\s+f(ü|ue)r\s+(deine|ihre|die)\s+bewerbung|vielen\s+dank\s+f(ü|ue)r\s+(deine|ihre)\s+bewerbung|ihre\s+bewerbung\s+(wurde|ist)\s+(erfolgreich\s+)?(versendet|eingegangen|übermittelt|gesendet)|gracias\s+por\s+(la|tu|su)\s+(solicitud|postulaci[oó]n|candidatura)|hemos\s+recibido\s+(tu|su)\s+(solicitud|postulaci[oó]n|candidatura)|merci\s+pour\s+votre\s+candidature|votre\s+candidature\s+a\s+(bien\s+)?(été\s+)?(envoy|reçu|transmis)|grazie\s+per\s+(la\s+tua|la\s+sua|aver\s+inviato\s+la)\s+candidatura|candidatura\s+(è\s+stata\s+)?inviata\s+con\s+successo|bedankt\s+voor\s+(je|jouw|uw)\s+sollicitatie|obrigad[oa]\s+pela\s+(sua\s+)?candidatura|thank\s+you\s+for\s+(applying|your\s+(job\s+)?application|your\s+interest)|we['’]ve\s+received\s+your\s+application|we\s+have\s+received\s+your\s+(job\s+)?application|your\s+application\s+has\s+been\s+(received|submitted)|application\s+successful|you['’]ve\s+applied|you['’]re\s+all\s+set|application\s+is\s+under\s+review/i;
   /* A URL only counts as a confirmation page when one of these is a COMPLETE path
      segment. As a substring (what this used to be) it matched ordinary job slugs and
      declared the application submitted before anything had been submitted:
@@ -6592,7 +6889,7 @@
        /job/donegal-warehouse-operative → "done"
      Those are some of the most common titles there are, which is why filled-but-never
      -submitted jobs were being marked done and skipped on every ATS. */
-  const SUCCESS_PATH_RE = /(^|\/)(thanks|thank-?you|thankyou|success|successful|confirmation|submitted|application-?complete|application-?submitted|apply-?success|applicationconfirmation)(\/|$)/i;
+  const SUCCESS_PATH_RE = /(^|\/)(thanks|thank-?you|thankyou|success|successful|confirmation|submitted|applied|application-?complete|application-?submitted|apply-?success|applicationconfirmation)(\/|$)/i;   // v17.80: Recruitee's .../applied
   const FAILURE_TEXT_RE = /(already\s+applied|application\s+already\s+submitted|you\s+have\s+already\s+applied|no\s+application\s+(form|available)|job\s+is\s+no\s+longer\s+available|this\s+position\s+is\s+(closed|no\s+longer)|posting\s+is\s+closed|application\s+window\s+has\s+closed|page\s+not\s+found|404\s+error|job\s+posting\s+has\s+expired|posting\s+is\s+no\s+longer\s+available|no\s+longer\s+accepting\s+applications|position\s+has\s+been\s+filled|job\s+has\s+been\s+filled|vacancy\s+(is\s+)?closed)/i;
   /* ── STALL DETECTION ───────────────────────────────────────────────────────
      A "stuck" job looks exactly like a slow one to a wall-clock timeout. These
@@ -6635,6 +6932,44 @@
     try { return await fn(); }
     finally { _busyDepth--; noteProgress(what); }
   }
+  /* [ua] v17.88 — JOB GENIE TAILORS FIRST (11 Dec 2026). Job Genie (the
+     user's own CV tailoring extension) marks the page while it tailors and
+     attaches this job's CV and cover letter (data-jobgenie-tailor =
+     "working|<time>"). Submit waits until the mark is gone, so an application
+     never goes out with a half-tailored or missing CV. The wait counts as
+     work (no stall), and is left out of this job's time limit. A ceiling of
+     6 minutes only covers a Job Genie that stopped answering. */
+  const JG_FRESH_MS = 100000;
+  const JG_WAIT_MAX_MS = 6 * 60 * 1000;
+  let _jgWaitedMs = 0, _jgWaitStart = 0;
+  function jobGenieTailoring() {
+    try {
+      const m = /^working\|(\d+)$/.exec(document.documentElement.getAttribute('data-jobgenie-tailor') || '');
+      return !!m && Date.now() - Number(m[1]) < JG_FRESH_MS;
+    } catch (_) { return false; }
+  }
+  function jgWaited() { return _jgWaitedMs + (_jgWaitStart ? Date.now() - _jgWaitStart : 0); }
+  async function waitForJobGenie(log) {
+    if (!jobGenieTailoring() || _jgWaitStart) return false;
+    const say = typeof log === 'function' ? log : LOG;
+    say('Job Genie is still tailoring the CV and cover letter: Submit waits until both are attached');
+    _jgWaitStart = Date.now();
+    try {
+      while (jobGenieTailoring() && Date.now() - _jgWaitStart < JG_WAIT_MAX_MS) {
+        noteProgress('waiting for Job Genie to finish tailoring');
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      const took = Math.round((Date.now() - _jgWaitStart) / 1000);
+      say(jobGenieTailoring() ? 'Job Genie gave no answer for 6 minutes: going on' : `Job Genie finished tailoring after ${took}s`);
+      await new Promise((r) => setTimeout(r, 1500));   // the attach settles on the form
+    } finally {
+      _jgWaitedMs += Date.now() - _jgWaitStart;
+      _jgWaitStart = 0;
+      noteProgress('Job Genie tailoring finished');
+    }
+    return true;
+  }
+  try { globalThis.__uaJgWait = waitForJobGenie; globalThis.__uaJgTailoring = jobGenieTailoring; } catch (_) {}
   function stalledFor() { return Math.max(0, Date.now() - _lastProgressAt - frozenSince(_lastProgressAt)); }
   function isStalled() { return stalledFor() > _stallLimitMs; }
   /* The per-job cap is a wall clock, and a wall clock cannot tell a stuck job from
@@ -6650,11 +6985,11 @@
   // What is left of this job's time limit, counted from when the job started
   // (frozen time left out), never less than a second.
   function jobTimeLeft(startedAt) {
-    const age = Math.max(0, Date.now() - (startedAt || Date.now()) - frozenSince(startedAt));
+    const age = Math.max(0, Date.now() - (startedAt || Date.now()) - frozenSince(startedAt) - (typeof jgWaited === 'function' ? jgWaited() : 0));
     return Math.max(1000, qTimeout - age);
   }
   function jobTimeoutExtension(startedAt) {
-    const age = Math.max(0, Date.now() - (startedAt || Date.now()) - frozenSince(startedAt));
+    const age = Math.max(0, Date.now() - (startedAt || Date.now()) - frozenSince(startedAt) - (typeof jgWaited === 'function' ? jgWaited() : 0));
     const ceil = Math.max(JOB_HARD_CEIL_MS, qTimeout);
     if (age >= ceil) return 0;
     if (!isBusy() && stalledFor() >= JOB_RECENT_PROGRESS_MS) return 0;
@@ -6708,7 +7043,11 @@
   function onAuthWallOnly() {
     try {
       if (isWorkday() && workdayOnAccountWall()) return true;
-      return deepAll('input[type=password]', 6).some(isVisible) && !hasApplicationForm();
+      if (deepAll('input[type=password]', 6).some(isVisible) && !hasApplicationForm()) return true;
+      /* v17.85 — an email-only wall. Workable's job board (jobs.workable.com/login)
+         asks for an email and nothing else; its button was counted as submitting
+         the application and the job was marked done. */
+      return looksLikeAuthPage();
     } catch (_) { return false; }
   }
   function markSubmitAttempt() {
@@ -6806,8 +7145,19 @@
      control was found". */
   const JOB_GONE_RE = /(?:the\s+)?page\s+you(?:\s+are|['’]re)\s+looking\s+for\s+(?:doesn['’]t|does\s+not|no\s+longer)\s+exists?|die\s+seite,?\s+die\s+sie\s+suchen,?\s+(?:ist\s+nicht\s+(?:mehr\s+)?vorhanden|existiert\s+nicht)|la\s+page\s+que\s+vous\s+(?:recherchez|cherchez)\s+n['’]existe\s+pas|la\s+p[áa]gina\s+que\s+(?:busca|buscas|est[áa]\s+buscando)\s+no\s+existe|de\s+pagina\s+die\s+u\s+zoekt,?\s+bestaat\s+niet|la\s+pagina\s+che\s+stai\s+cercando\s+non\s+esiste|a\s+p[áa]gina\s+que\s+(?:voc[êe]\s+)?(?:procura|est[áa]\s+procurando)\s+n[ãa]o\s+existe/i;
   const JOB_GONE_REASON = 'The job no longer exists — the posting was taken down';
+  /* v17.80 — each ATS's own sign of a closed posting, from AIHawk's site notes (measured
+     on real closed postings there): Greenhouse sends the browser to the board with
+     ?error=true, Workable to apply.workable.com/oops, Paylocity to
+     /Recruiting/Jobs/JobNotFound, and Lever answers "Sorry, we couldn't find anything
+     here". Each one used to be filled for minutes, then "no Submit control was found". */
+  const JOB_GONE_URL_RE = /greenhouse\.io\/[^?#]*[?&]error=true\b|^https?:\/\/apply\.workable\.com\/oops\b|\/recruiting\/jobs\/jobnotfound\b/i;
+  const JOB_GONE_TEXT2_RE = /sorry,?\s+we\s+couldn['’]t\s+find\s+anything\s+here|this\s+job\s+is\s+no\s+longer\s+open|job\s+not\s+found/i;
   function pageJobGone() {
-    try { return JOB_GONE_RE.test((document.body && document.body.innerText || '').slice(0, 4000)) && !hasApplicationForm(); } catch (_) { return false; }
+    try {
+      if (JOB_GONE_URL_RE.test(location.href)) return true;
+      const t = (document.body && document.body.innerText || '').slice(0, 4000);
+      return (JOB_GONE_RE.test(t) || JOB_GONE_TEXT2_RE.test(t)) && !hasApplicationForm();
+    } catch (_) { return false; }
   }
   function pageHasFailure() {
     try { return FAILURE_TEXT_RE.test((document.body && document.body.innerText || '').slice(0, 4000)) || pageJobGone(); } catch (_) { return false; }
@@ -7035,8 +7385,13 @@
      so text checks alone missed them and the run counted the job as skipped. */
   const WD_SUBMITTED_URL_RE = /^https:\/\/[^/]+\.(myworkdayjobs|myworkdaysite|workday)\.com\/.*(\/jobTasks\/completed\/application|[?&]Job_Application_ID=[0-9a-f]+)/i;
   function wdSubmittedUrl(href) { return WD_SUBMITTED_URL_RE.test(String(href || '')); }
+  /* v17.80 (AIHawk's Lever notes): a company may send the browser from Lever to its own
+     website with LeverAppId=<the application's id> in the address. That is a received
+     application, though the page there says nothing about it. */
+  const LEVER_APP_ID_RE = /[?&#]LeverAppId=[0-9a-f-]{8,}/i;
   function hardSuccessSignal() {
     if (wdSubmittedUrl(location.href)) return true;
+    if (LEVER_APP_ID_RE.test(location.href)) return true;
     const body = document.body?.innerText || '';
     if (SUCCESS_TEXT_RE.test(body)) return true;
     if ($('#application_confirmation,.application-confirmation,.confirmation-text,.posting-confirmation,.success-message,.submission-confirmation')) return true;
@@ -7360,6 +7715,8 @@
       'button[data-qa="submit-application"]',
     ];
 
+    // Job Genie still tailoring this job's CV and cover letter: wait for it.
+    if (await waitForJobGenie()) { await guaranteeRequiredFields(); await sleep(300); }
     // Try submit — ALWAYS attempt this (do NOT gate on our own `missing` heuristic).
     // getMissingRequired() is a best-effort guess and can false-positive (e.g. on
     // custom radio/checkbox widgets it doesn't fully recognize) — gating submit on it
@@ -8177,8 +8534,13 @@
   let _uaJobKey = '';                 // the queue job this tab is applying (none outside a run)
   let _wdAssistActive = false;        // assist has this Workday page: no automatic page walk
   // The engine asks for YOUR answers first: saved responses and answers you gave yourself.
-  window.__uaWdAnswer = (label) => {
+  window.__uaWdAnswer = (label, kind, options) => {
     try {
+      // v17.83: "Salary Expectation in Local Currency" with currencies to choose from.
+      if (CURRENCY_Q_RE.test(String(label || '')) && Array.isArray(options) && options.length) {
+        const c = currencyOption(options, _policyProfile, (o) => (o && typeof o === 'object' ? o.text || o.label || '' : o));
+        if (c) return typeof c === 'object' ? (c.text || c.label) : c;
+      }
       // Your fixed knockout answers come first (years → 7, AWS certification → Yes).
       if (!isManualAnswer(label, null)) {
         const pol = knockoutPolicy(label, _policyProfile);
@@ -8601,6 +8963,12 @@
             }
             // A finished, quiet step SpeedyApply did not move on (its auto next / auto submit off).
             const n = wdNextButton();
+            /* v17.81 (AIHawk's Workday notes, seen on a real form): after Submit the
+               Review page — its Submit button included — can stay on screen for some
+               seconds before the address moves to /jobTasks/completed/application.
+               Read as "still settled", Submit was pressed again 4s later. It is not
+               pressed again for 20s unless Workday shows an error. */
+            if (n && /submit/i.test(n.textContent || '') && wdSubmitJustPressed()) { await sleep(400); continue; }
             if (n) {
               const isSubmit = /submit/i.test(n.textContent || '');
               LOG(`Workday (SpeedyApply): step settled — pressing ${isSubmit ? 'Submit' : 'Save and Continue'}`);
@@ -8743,7 +9111,10 @@
           LOG('Workday one-click: Review — pressing Submit');
           markSubmitAttempt();
           realClick(n);
-          if (await waitUntil(() => confirmSubmitted() || hardSuccessSignal(), 15000, 250)) { LOG('Workday one-click: application submitted'); outcome = 'submitted'; break; }
+          /* v17.81: the Review page can linger after Submit. Not pressed again until
+             Workday shows an error or 20s have passed with no confirmation. */
+          await waitUntil(() => confirmSubmitted() || hardSuccessSignal() || !wdSubmitJustPressed(), WD_SUBMIT_SETTLE_MS + 1000, 250);
+          if (confirmSubmitted() || hardSuccessSignal()) { LOG('Workday one-click: application submitted'); outcome = 'submitted'; break; }
           still = Date.now() - QUIET_MS; continue;    // errors shown: the next pass answers them
         }
         const before = stepSignature();
@@ -11005,7 +11376,50 @@
   // why the checklist stayed empty), THEN commit required fields and click "Submit
   // application". No re-scanning loops of our own — the outer multiPageLoop handles any
   // second page.
+  /* v17.85 — jobs.workable.com is Workable's own job board. Its Apply button
+     opens "Create an account or log in", an email-link sign-in nothing can
+     finish unattended. The same job sits on the company's Workable page
+     (apply.workable.com/j/<code>), whose form needs no account, so the job is
+     sent there. The worker looks it up; without a sure match the job is
+     skipped with the reason, never filled on the sign-in page. */
+  const WK_BOARD_WALL = "Workable's job board asks for an account, and this job's company form could not be found";
+  function workableBoardViewId(href) {
+    const m = /^https:\/\/jobs\.workable\.com\/view\/([A-Za-z0-9]{8,})/i.exec(String(href || ''));
+    return m ? m[1] : '';
+  }
+  async function workableBoardRedirect() {
+    const id = workableBoardViewId(location.href);
+    if (!id) return false;
+    let res = null;
+    try {
+      res = await new Promise((resolve) => {
+        try {
+          chrome.runtime.sendMessage({ type: 'UA_WORKABLE_RESOLVE', id }, (r) => { void chrome.runtime.lastError; resolve(r || null); });
+        } catch (_) { resolve(null); }
+        setTimeout(() => resolve(null), 15000);
+      });
+    } catch (_) {}
+    if (res && res.url && /^https:\/\/apply\.workable\.com\//i.test(res.url)) {
+      LOG('Workable job board: opening the company form instead (' + res.url + ')');
+      noteProgress('opening the company form');
+      location.replace(res.url);
+      return true;
+    }
+    LOG('Workable job board: no company form found (' + ((res && res.why) || 'no answer') + ')');
+    return false;
+  }
+  function onWorkableBoardWall() {
+    return /^jobs\.workable\.com$/i.test(location.hostname) && looksLikeAuthPage();
+  }
+
   async function workableAutomation() {
+    if (_authDeadEnd) return;
+    if (await workableBoardRedirect()) return;
+    if (onWorkableBoardWall()) {
+      _authDeadEnd = WK_BOARD_WALL; _authSkip = true;
+      LOG('Workable job board sign-in page — not filling it: ' + WK_BOARD_WALL);
+      return;
+    }
     LOG('Workable automation starting...');
     const p = await getProfile();
     await loadAnswerBank();
@@ -11043,7 +11457,15 @@
         // deepAll, not $: a Workable embed and several of its own widgets sit
         // behind a boundary document.querySelector does not cross.
         const el = deepAll(sel.trim(), 4).filter(isVisible)[0];
-        if (el && !(el.value || '').trim()) { el.focus({ preventScroll: true }); nativeSet(el, val); await sleep(70); break; }
+        /* v17.85 — Workable fills the address from the visitor's IP ("Roubaix,
+           France" from a server in France). A value there that is not your town,
+           and that you did not type, is replaced. */
+        const ipGuess = el && /address/i.test(sels) && (el.value || '').trim() && !userTouched(el) &&
+          (p.city || '').trim() && !el.value.toLowerCase().includes(String(p.city).toLowerCase().trim());
+        if (el && (!(el.value || '').trim() || ipGuess)) {
+          if (ipGuess) LOG('Workable: the address was pre-filled from your connection ("' + el.value.slice(0, 40) + '") — replacing it with yours');
+          el.focus({ preventScroll: true }); nativeSet(el, val); await sleep(70); break;
+        }
       }
     }
     await fixPhoneCountryCode();
@@ -11130,6 +11552,11 @@
       const lbl = getLabel(ta) || '';
       if (/cover/i.test(lbl)) continue; // handled above
       let val = findSavedResponseMatch(getFullQuestionText(ta)) || getLearnedAnswer(lbl, ta, true);
+      /* v17.85 — a question with a known answer (salary expectations, notice
+         period, right to work) gets that answer. On Workable every one of them
+         is a textarea, and all of them got the same paragraph about your last
+         job. */
+      if (!val) { try { val = String(guessFieldValue(lbl, p, ta) || '').trim(); } catch (_) { val = ''; } }
       if (!val) {
         const topic = lbl.replace(/please\s+elaborate\s+on\s+(your\s+)?/i, '').replace(/[?.]+$/, '').trim();
         // v17.77 — only what your profile shows; no claimed experience with the topic.
@@ -12590,8 +13017,8 @@
 
   // Has this URL already been applied to in a previous session?
   function alreadyApplied(url) {
-    const n = normalizeUrl(url);
-    return (_appHistory || []).some(a => a.status === 'applied' && normalizeUrl(a.url) === n);
+    const n = jobIdentity(url);
+    return !!n && (_appHistory || []).some(a => a.status === 'applied' && jobIdentity(a.url) === n);
   }
 
   // ===================== WORKDAY CREATE-ACCOUNT AUTO-FILLER =====================
@@ -12634,8 +13061,38 @@
      or more steps, a step heading, or several Workday form fields mean the
      application. */
   const WD_STEP_LABELS = ['my information', 'my experience', 'application questions', 'voluntary disclosures', 'self identify', 'review'];
+  /* Submit was pressed on Workday's Review less than 20s ago, and the page shows no
+     error: the send may still be leaving. Never press it again in that time. */
+  const WD_SUBMIT_SETTLE_MS = 20000;
+  function wdSubmitJustPressed() {
+    try {
+      if (!(submitAttempted() && submitAttemptAge() < WD_SUBMIT_SETTLE_MS)) return false;
+      return !(workdayAuthErrorText() || wdPageErrors());
+    } catch (_) { return false; }
+  }
   function workdayOnAccountWall() {
-    try { return deepAll('input[type=password]', 6).some(isVisible); } catch (_) { return false; }
+    try { return deepAll('input[type=password]', 6).some(isVisible) || !!wdEmailSignInButton(); } catch (_) { return false; }
+  }
+  /* v17.80 (AIHawk's Workday notes): the "Create Account/Sign In" step on newer tenants
+     first shows only sign-in buttons — Google, LinkedIn, and "Sign in with email"
+     (SignInWithEmailButton) — with no password box. Every check here looked for a
+     password box, so that screen was not taken for the account step at all. The
+     email route is the one used: never Google or LinkedIn. */
+  function wdEmailSignInButton() {
+    try { return deepAll('[data-automation-id="SignInWithEmailButton"]', 3).find(isVisible) || null; } catch (_) { return null; }
+  }
+  let _wdEmailSignInAt = 0;
+  function wdOpenEmailSignIn() {
+    const b = wdEmailSignInButton();
+    if (!b) return false;
+    // The Workday engine presses it itself while it drives the page.
+    try { if (window.__uaWdEngine && typeof window.__uaWdEngine.busy === 'function' && window.__uaWdEngine.busy()) return true; } catch (_) {}
+    if (Date.now() - _wdEmailSignInAt > 2500) {
+      _wdEmailSignInAt = Date.now();
+      LOG('Workday: "Sign in with email" — opening the email sign-in form');
+      realClick(b);
+    }
+    return true;
   }
   function workdayApplicationReady() {
     try {
@@ -12801,6 +13258,18 @@
     return 'stop';
   }
 
+  async function wdNoEmailDeadEnd() {
+    let seen = '';
+    try { seen = String((await st.get('ua_app_email')) || (await getProfile()).email || '').trim(); } catch (_) {}
+    _authSkip = true;
+    _authDeadEnd = `No email address of yours to create or sign in to the Workday account on ${location.hostname} — ` +
+      (seen ? `the only one saved ("${seen.slice(0, 60)}") is a placeholder another tool uses, not a real address` : 'none is saved') +
+      '. Add your email in Jobright → Your Autofill Information (or under 🔐 Site logins in the Queue Manager) — skipped';
+    LOG('Workday: ' + _authDeadEnd);
+    DIAG('workday.no-email', location.hostname);
+    return 'stop';
+  }
+
   function wdCandHash(cands) {
     let h = 0;
     for (const ch of cands.join('\u0001')) h = (h * 31 + ch.charCodeAt(0)) | 0;
@@ -12944,6 +13413,7 @@
     try { if (window.__uaWdEngine && typeof window.__uaWdEngine.busy === 'function' && window.__uaWdEngine.busy()) return 'working'; } catch (_) {}
     if (submit && wdAuthState().reset) { const rs = await wdResetStep(); if (rs) return rs; }
     let pwFields = $$('input[type=password]').filter(isVisible);
+    if (!pwFields.length && wdOpenEmailSignIn()) return 'working';   // v17.80: the email form comes first
     if (!pwFields.length) return 'stop'; // not on a create-account / sign-in page
     const email = await getAppEmail();
     const auth = wdAuthState();
@@ -12953,7 +13423,13 @@
     const _onCreate0 = workdayControlShown(_createBtn0);
     // Creating an account uses the first choice; signing in walks the list.
     const pw = _onCreate0 ? candidates[0] : candidates[Math.min(auth.idx, candidates.length - 1)];
-    if (!email || !pw) return 'working';
+    /* No email of yours to create or sign in with. Since v17.66 a stand-in
+       address (default@lazyapply.com, anything @example.com) is never used for
+       an account, and when that is all there is, this step used to answer
+       "working" for ever: nothing was typed and the job was killed as "stalled"
+       with no reason. It is a dead end: say so, and skip the job at once. */
+    if (!email) return wdNoEmailDeadEnd();
+    if (!pw) return 'working';
 
     // Which form are we on?
     const createBtn = workdaySubmitControl('createAccountSubmitButton');
@@ -13152,7 +13628,7 @@
           markAccountCreated(location.hostname); // confirmed: this tenant now has an account
           clearInterval(iv); LOG('Workday account watcher: account step passed ✓'); return;
         }
-        if (!pwFields.length) return; // not on a create-account / sign-in page yet
+        if (!pwFields.length) { wdOpenEmailSignIn(); return; } // not on a create-account / sign-in page yet (v17.80: "Sign in with email" first)
         // Defend the fields + make a BOUNDED set of submit attempts. fillWorkdayCreateAccount
         // returns 'stop' once it has exhausted Create-Account/Sign-In attempts, so we don't
         // hammer the form (the old code spam-clicked ~30×, bouncing between the two forms).
@@ -13396,6 +13872,15 @@
        stall, so it is exempt. */
     stallIv = uaEvery(() => {
       if (finalized) return;
+      /* A dead end is already known (a refused sign-in, no email of yours for
+         the account): the job is over. It used to run on until the stall
+         watchdog called it "Stalled — no progress", and the real reason was
+         lost. Skipped now, with that reason, within 3s. */
+      if (jobDeadEnded()) {
+        LOG('Job ends here: ' + _authDeadEnd);
+        finalize('skipped', _authDeadEnd);
+        return;
+      }
       pollPageProgress();
       // Actively filling, uploading, submitting or verifying: the countdown does
       // not run at all, so a slow-but-working step is never interrupted.
@@ -13417,7 +13902,7 @@
       try {
         chrome.runtime.sendMessage({
           type: 'UA_JOB_PROGRESS', id: c.id, stage: isBusy() ? _busyWhat : _lastProgressWhat,
-          idleMs: stalledFor(), busy: isBusy(), pct,
+          idleMs: stalledFor(), busy: isBusy(), pct, jgWaitMs: jgWaited(),
         }, () => void chrome.runtime.lastError);
       } catch (_) {}
     };
@@ -13434,6 +13919,9 @@
 
     try {
       if (qSkipApplied && alreadyApplied(c.url)) return void await finalize('skipped', 'Already applied');
+      // v17.85 — Workable's job board: go to the company form, which needs no account.
+      if (await workableBoardRedirect()) return;
+      if (onWorkableBoardWall()) return void await finalize('skipped', WK_BOARD_WALL);
       await openApplicationForm();
       await handleAccountAuth();
       /* Triage before the waits. A sign-in wall behind a CAPTCHA, or a posting
@@ -13855,6 +14343,13 @@
     goNext();
   }
 
+  function askPostingCheck(url) {
+    return new Promise((res) => {
+      const t = setTimeout(() => res(null), 9500);
+      try { chrome.runtime.sendMessage({ type: 'UA_POSTING_CHECK', url }, (r) => { void chrome.runtime.lastError; clearTimeout(t); res(r || null); }); }
+      catch (_) { clearTimeout(t); res(null); }
+    });
+  }
   function goNext() {
     clearInterval(_qDoneIv);
     if (qPaused) return;
@@ -13878,7 +14373,18 @@
         // Inter-job delay scales with speed (no hidden 3s floor unless the user
         // explicitly enabled rate limiting).
         const delay = Math.max(_rateLimitDelay || 0, QUEUE_DELAYS[qSpeed] || 1500);
-        setTimeout(() => { goToNextJob(n.url); }, delay);
+        setTimeout(async () => {
+          /* v17.80 — a closed posting is skipped before this tab goes to it (the
+             worker's one-request check, ported from AIHawk; unclear = go as before). */
+          const v = await askPostingCheck(n.url);
+          if (v && v.state === 'closed' && n.status === 'applying' && !qPaused) {
+            n.status = 'skipped'; n.error = 'Posting closed — ' + (v.why || 'the site says so') + ' (checked before opening)'; n.completedAt = Date.now();
+            LOG('Queue: closed posting skipped without opening it — ' + (v.why || n.url));
+            await saveQ(); try { renderQ(); } catch (_) {}
+            return goNext();
+          }
+          goToNextJob(n.url);
+        }, delay);
       });
     } else {
       qActive = false;
@@ -15427,11 +15933,16 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
     // free-text lists (a pasted block of links). Normalize + de-dupe across both so
     // the count matches the number of unique job URLs in the file — the double-parse
     // used to report roughly 2x the real number.
-    const raw = [...parseCSV(text), ...parseBulkUrls(text)];
+    // A real export (it has a header row) is read by its columns only: a loose
+    // scan of the same text would also queue every company website and LinkedIn
+    // page in it as a "job".
+    const parsed = parseCsvJobs(text);
+    const raw = parsed.hasHeader ? parsed.jobs.map(j => j.url) : [...parsed.jobs.map(j => j.url), ...parseBulkUrls(text)];
     const u = [...new Set(raw.map(normalizeUrl).filter(x => x && isSafeJobUrl(x)))];
     if (!u.length) { alert('No valid job URLs found in the file.'); return; }
     const before = queue.length;
-    for (const x of u) await addJob(x);
+    const byUrl = new Map(parsed.jobs.map(j => [j.url, j]));
+    for (const x of u) { const j = byUrl.get(x); await addJob(x, j && j.title, j && j.company ? { companyName: j.company } : undefined); }
     const added = queue.length - before;
     LOG(`Imported ${u.length} unique URLs (${added} new, ${u.length - added} already in queue)`);
     injectSidebarUI(); updateSidebarUI();
@@ -16684,6 +17195,21 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
       return { email, password: String(a.accountPassword || ''), hasProfile: !!(prof && prof.nameData && (prof.nameData.firstName || prof.nameData.lastName)) };
     } catch (_) { return null; }
   }
+  /* v17.83 — SpeedyApply's Workflow Add-on (sa-enhancement.js) on Workday with no
+     SpeedyApply profile. It fills nothing, but it pressed "Save and Continue" as soon
+     as a step's required fields were filled — while the Workday engine was still
+     working on that step. On My Experience the page moved on under the engine
+     ("No Add button found" on Work Experience) and the engine paused. With no
+     profile the engine fills every step, so the add-on is told autofill is off
+     (ua-switch-gate.js asks this; its files stay unchanged). With a profile it
+     runs as before. */
+  window.__uaSaAddonAllowed = async function () {
+    try {
+      if (!isWorkday() || !saEmbedded()) return true;
+      const sa = await saSettings();
+      return !(sa && !sa.hasProfile);
+    } catch (_) { return true; }
+  };
   /* SpeedyApply with no profile kept showing its profile picker on every
      application — "No profiles available. Please contact support if the issue
      persists." With no profile it fills nothing (this extension fills instead),
@@ -16734,6 +17260,24 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
      and new accounts were being created under it. */
   function isPlaceholderEmail(v) {
     return !!v && /^\s*(default|your\.?email|noreply|no-reply)@|@(lazyapply\.com|example\.(com|org|net)|domain\.com)\s*$/i.test(String(v));
+  }
+  /* v17.80 (AIHawk's Paylocity notes): "Fill out application with my resume"
+     (#useAttachedResumeToFillOutApplication) is ticked when the page opens, and the
+     site's parser then rewrites what was typed — the name in capitals, the phone in a
+     format the same form refuses. Fields are filled here, so it is unticked once. */
+  const RESUME_PARSE_OPTION_RE = /use\s*attached\s*resume\s*to\s*fill|fill\s+out\s+(the\s+|my\s+|this\s+)?application\s+with\s+my\s+(r[ée]sum[ée]|cv)/i;
+  function untickResumeParseOption() {
+    let n = 0;
+    try {
+      for (const el of deepAll('input[type=checkbox]', 60)) {
+        if (!el.checked || el.disabled) continue;
+        const hay = (el.id || '') + ' ' + (el.name || '') + ' ' + (getLabel(el) || '');
+        if (!RESUME_PARSE_OPTION_RE.test(hay)) continue;
+        try { el.click(); } catch (_) {}
+        if (!el.checked) { n++; LOG('Unticked "' + (getLabel(el) || el.id).slice(0, 60) + '" — the fields are filled here, not by the site\'s CV parser'); }
+      }
+    } catch (_) {}
+    return n;
   }
   async function replacePlaceholderEmails() {
     let n = 0;
@@ -16924,9 +17468,19 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
      than an email check, so those phrasings are here too. */
   const VERIFY_WALL_RE = /verify your (email|account|address|identity)|verification (email|code|link|pin)|check your (inbox|email)|we('ve| have)? sent (you )?(an? )?(email|code|link|pin)|confirm your (email|identity)|enter the (verification |security |one.?time )?(code|pin)( we| that we)? sent|activation (email|link)|one.?time (code|passcode|pin)/i;
 
+  // The first and the last `n` characters of the page text (whole text when shorter).
+  function pageHeadAndTail(n) {
+    const t = (document.body && document.body.innerText) || '';
+    return t.length <= 2 * n ? t : t.slice(0, n) + '\n' + t.slice(-n);
+  }
   function detectEmailVerificationWall() {
     try {
-      const copy = (document.body && document.body.innerText || '').slice(0, 4000);
+      /* v17.87 — Okta (Greenhouse), live run 9 Dec 2026: "A verification code was
+         sent to … enter the 8-character code" sits under the Submit button, below
+         a long job description, past the first 4,000 characters. The wall was
+         never seen, the code box counted as an empty field, and the job failed.
+         Read the start and the end of the page, and the code box's own label. */
+      const copy = pageHeadAndTail(4000);
       if (!VERIFY_WALL_RE.test(copy)) return false;
       // A page that still has the application on it is not a verification wall.
       return !hasApplicationForm() || !!verificationCodeField();
@@ -16982,7 +17536,7 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
   const NUM_WORDS = { four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
   function verificationCodeLength() {
     try {
-      const copy = (document.body && document.body.innerText || '').slice(0, 6000);
+      const copy = pageHeadAndTail(6000);
       const m = copy.match(/\b(\d{1,2}|four|five|six|seven|eight|nine|ten)[- ](?:character|digit|letter)s?\b[^.\n]{0,30}\bcode\b/i) ||
         copy.match(/\bdigit \d of (\d{1,2}|four|five|six|seven|eight|nine|ten)\b/i);
       if (m) { const n = NUM_WORDS[m[1].toLowerCase()] || Number(m[1]); if (n >= 4 && n <= 12) return n; }
@@ -17050,6 +17604,10 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
     if (isOracleCloud()) hosts.push('oraclecloud.com', 'oracle.com');
     // Amazon's sign-in codes come from amazon.jobs / amazon.com senders.
     if (/(^|\.)amazon\.jobs$/i.test(location.hostname)) hosts.push('amazon.jobs', 'amazon.com');
+    // v17.80 (AIHawk's Workday notes): Workday mails its codes from <company>@myworkday.com, not the tenant host on screen.
+    if (isWorkday()) hosts.push('myworkday.com');
+    // v17.87 (Okta, 9 Dec): Greenhouse mails its security codes from no-reply@us.greenhouse-mail.io (or eu.), not the board host on screen.
+    if (/(^|\.)greenhouse\.io$/i.test(location.hostname) || /greenhouse/i.test(location.search)) hosts.push('greenhouse-mail.io');
     // The employer's own domain too: the mail often comes from the company, not
     // from the ATS that rendered the page.
     const company = pageCompanyName();
@@ -17180,6 +17738,11 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
       // Information" flow (Your Autofill information → Sign-up Information). Stay out
       // of the way entirely so it behaves exactly like the stock extension.
       if (isWorkday()) return false;
+      // v17.85 — Workable's board signs in by emailed link: no account to make here.
+      if (onWorkableBoardWall()) {
+        if (!_authDeadEnd) { _authDeadEnd = WK_BOARD_WALL; _authSkip = true; LOG('Workable job board sign-in — not creating an account'); }
+        return false;
+      }
       // Same locked credentials for every ATS account/application.
       const email = await getAppEmail();
       if (!email) return false;

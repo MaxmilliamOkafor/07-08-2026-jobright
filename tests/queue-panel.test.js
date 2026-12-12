@@ -17,9 +17,9 @@ function extract(src, names) {
 }
 
 const src = fs.readFileSync(process.argv[2], 'utf8');
-const code = extract(src, ['isSafeUrl', 'normUrl', 'detectBoard', 'sniffDelimiter', 'parseCsv', 'urlFromRow']);
+const code = extract(src, ['isSafeUrl', 'normUrl', 'detectBoard', 'sniffDelimiter', 'parseCsv', 'urlFromRow', 'csvHeaderMap', 'isNonJobUrl']);
 const ctx = {};
-new Function('exports', code + '\nObject.assign(exports,{isSafeUrl,normUrl,detectBoard,sniffDelimiter,parseCsv,urlFromRow});')(ctx);
+new Function('exports', code + '\nObject.assign(exports,{isSafeUrl,normUrl,detectBoard,sniffDelimiter,parseCsv,urlFromRow,csvHeaderMap,isNonJobUrl});')(ctx);
 
 let pass = 0, fail = 0;
 const eq = (name, got, want) => {
@@ -33,24 +33,20 @@ const eq = (name, got, want) => {
 function importRows(text, opts) {
   opts = opts || {};
   text = String(text || '').replace(/^﻿/, '');
-  const rows = ctx.parseCsv(text, ctx.sniffDelimiter(text));
+  const sep = /^sep=(.)\r?\n/i.exec(text);
+  if (sep) text = text.slice(sep[0].length);
+  const rows = ctx.parseCsv(text, sep ? sep[1] : ctx.sniffDelimiter(text));
   if (!rows.length) return { added: [], dupes: 0, bad: 0, applied: 0 };
-  const first = rows[0].map((c) => c.trim().toLowerCase());
-  const map = {};
-  let hasHeader = false;
-  first.forEach((c, i) => {
-    if (/^https?:/i.test(c)) return;
-    if (/\b(url|link|href|job.?url|application.?url|apply)\b/.test(c)) { map.url = i; hasHeader = true; }
-    else if (/\b(title|position|role|job.?title)\b/.test(c)) { map.title = i; hasHeader = true; }
-    else if (/\b(company|employer|organi[sz]ation)\b/.test(c)) { map.company = i; hasHeader = true; }
-  });
+  const map = ctx.csvHeaderMap(rows[0]);
+  let hasHeader = map.hasHeader;
   if (!hasHeader && !ctx.urlFromRow(rows[0]) && rows.length > 1) hasHeader = true;
+  if (!hasHeader) map.skip = [];
   const applied = new Set((opts.applied || []).map(ctx.normUrl));
   const have = new Set((opts.have || []).map(ctx.normUrl));
   const added = [];
   let dupes = 0, bad = 0, appliedSkips = 0;
   for (const r of (hasHeader ? rows.slice(1) : rows)) {
-    const url = ctx.urlFromRow(r, map.url);
+    const url = ctx.urlFromRow(r, map.url, map.skip);
     if (!url || !ctx.isSafeUrl(url)) { bad++; continue; }
     if (have.has(url)) { dupes++; continue; }
     if (opts.skipApplied && applied.has(url)) { appliedSkips++; continue; }
@@ -108,6 +104,38 @@ console.log('importText row handling');
   const r = importRows('https://a.com/1,Engineer\nhttps://a.com/2,PM');
   eq('headerless multi-column', r.added.map((a) => a.url), ['https://a.com/1', 'https://a.com/2']);
 }
+
+console.log('v17.85: the job column, not the company\'s links');
+{
+  const r = importRows('Job URL,Company URL,Title,Company\nhttps://boards.greenhouse.io/acme/jobs/1,https://acme.com,Data Engineer,Acme');
+  eq('Job URL before Company URL: the job is queued', r.added.map((a) => a.url), ['https://boards.greenhouse.io/acme/jobs/1']);
+}
+{
+  const r = importRows('Title,Company,Company Website,Company LinkedIn,Job Link\nEng,Acme,https://acme.com/,https://www.linkedin.com/company/acme,https://jobs.lever.co/acme/7\nPM,Beta,https://beta.io,https://linkedin.com/company/beta,');
+  eq('company website / LinkedIn columns never queued', r.added.map((a) => a.url), ['https://jobs.lever.co/acme/7']);
+  eq('row with no job link is invalid, not its company page', r.bad, 1);
+  eq('title and company come from their own columns', r.added.map((a) => [a.title, a.company]), [['Eng', 'Acme']]);
+}
+{
+  const r = importRows('Company,Company Size,Position,Apply\nAcme,51-200,Eng,https://apply.workable.com/acme/j/AB12/');
+  eq('"Company Size" does not replace the company', r.added.map((a) => a.company), ['Acme']);
+}
+{
+  const r = importRows('sep=;\nurl;title\nhttps://a.com/1;X\nhttps://a.com/2;Y');
+  eq('Excel sep=; line', r.added.map((a) => a.url), ['https://a.com/1', 'https://a.com/2']);
+  eq('Excel sep=; line is not counted invalid', r.bad, 0);
+}
+{
+  const r = importRows('Title,Notes\nEng,see https://www.linkedin.com/in/someone and https://jobs.ashbyhq.com/acme/9f1');
+  eq('person page skipped when a row is scanned', r.added.map((a) => a.url), []);
+}
+{
+  const r = importRows('Title,Link,Notes\nEng,https://www.linkedin.com/jobs/view/4012345678,ok');
+  eq('LinkedIn job link is a job', r.added.map((a) => a.url), ['https://www.linkedin.com/jobs/view/4012345678']);
+}
+eq('bare homepage is not a job', ctx.isNonJobUrl('https://acme.com'), true);
+eq('Greenhouse board path is a job link', ctx.isNonJobUrl('https://boards.greenhouse.io/acme/jobs/1'), false);
+eq('gh_jid on a homepage is a job', ctx.isNonJobUrl('https://acme.com/?gh_jid=123'), false);
 
 /* ── the failure report ──────────────────────────────────────────────────────
    A run that says "15 failed" and nothing else cannot be acted on. Every

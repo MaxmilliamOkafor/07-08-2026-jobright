@@ -5274,7 +5274,7 @@ The engine fixes are in `workday-engine/src/workday/steps.ts` and, by hand, in
 TypeScript source, so rebuilding it would undo them. Tests:
 `tests/v1770.test.js`.
 
-## v17.71 — rebased onto Jobright 1.27.0
+## v17.71.1 — rebased onto Jobright 1.27.0
 
 A larger patch: seven of their files changed and ten are new. All were merged
 by the steps under "Applying the next Jobright patch".
@@ -5470,3 +5470,365 @@ On 1.27.2, these pass:
 - the switch browser test, 18/18;
 - the leave-page test, 11/11;
 - the DOM units, 26/26 and 2/2.
+
+## v17.79 — Workday account step: no usable email is a clear dead end
+
+**What looked broken.** From v17.66 on, the Workday browser test stopped at
+the account step: the password box was never filled, and the job was killed
+as "Stalled — no progress". A `git bisect` from 1.26.0 (good) to v17.77 (bad)
+points at the second v17.66 commit (bd5d8fb, "replace placeholder emails").
+That commit treats LazyApply's `default@lazyapply.com` and any `@example.com`
+address as another tool's stand-in, never as your email. The test profile
+used `max.test@example.com`, so the extension had no email to make the
+account with.
+
+Your own Workday runs, with a real address, are not affected: the same test
+with a real-looking address submits on v17.77.
+
+**What was wrong in the extension:** with no usable email (only a
+placeholder, or none at all), the account step answered "still working"
+forever. Nothing was typed, and about 15 seconds later the stall watchdog
+killed the job with no reason.
+
+Now:
+- **No email of yours → the job is skipped at once, with the reason:** "No
+  email address of yours to create or sign in to the Workday account on … —
+  the only one saved ("default@lazyapply.com") is a placeholder another tool
+  uses… Add your email in Jobright → Your Autofill Information (or under 🔐
+  Site logins)". In the browser test it now ends at 4s, against 19s before.
+- **Any known dead end ends the job within 3s**, as skipped with its own
+  reason: a refused sign-in, or no email. Before, the job ran on until the
+  stall watchdog called it "Stalled — no progress", and the real reason was
+  lost.
+- **The browser tests use `max.test@jobapply.test`.** `.test` is reserved
+  for tests (RFC 2606), and the placeholder rule rightly leaves it alone.
+  Changed in `tests/e2e/run.js` and `tests/e2e/workday-auth.html`.
+
+Tests: 6 new checks in `tests/fill.test.js`.
+
+## v17.80 — lessons from AIHawk's site notes, and closed postings skipped before they open
+
+AIHawk (feder-cr/Jobs_Applier_AI_Agent, MIT; see `THIRD_PARTY_NOTICES.md`) is now an
+AI agent that fills each ATS from a short note per site. Each note records what was
+seen on real forms: the exact controls, the traps, and what a closed posting and a
+confirmation look like. Every fact in those notes was checked against this
+extension. Where we lacked one, it is added below, with a browser test where a
+mistake would cost a job.
+
+**Closed postings are skipped before a tab opens.** AIHawk measured that about one
+listed posting in six has closed since it was published. Each one cost us a tab
+and minutes of "filling". Now the Queue Manager first asks the site with one
+plain request (no cookies, 8 seconds at most, all of a batch at once), going by
+each site's own sign:
+
+| Site | Closed when |
+|---|---|
+| Lever | the posting answers 404 |
+| Ashby | it answers 404 with the board's "Jobs" page |
+| Greenhouse | it redirects with `error=true`, or the board's public API answers 404 |
+| Workable | it redirects to `/oops` |
+| BambooHR | the job's own JSON answers 404 or leads back to the job list |
+| Paylocity | it redirects to `JobNotFound` |
+| Workday | the job's JSON answers 403 with error `S22` |
+
+A closed posting is marked **skipped** with that reason, and its slot goes to the
+next job at once. Anything less than a clear "closed" means the job is opened as
+before: a blocked request, a captcha, a timeout, an error, or any other site. The
+single-tab runner asks the same check before each job. To switch it off, set
+`livenessCheck: false` in the Queue Manager's settings (`ua_mgr_settings`).
+
+**Ashby: the CV went into the wrong box.** Ashby's first file input is its parser,
+"Autofill from resume"; the real field is `#_systemfield_resume`. The CV went into
+the first box that took it, so the required Resume stayed empty and the job ended
+"Submit was clicked but no confirmation appeared". On the Ashby test page, with
+that decoy box added as on the real form:
+- v17.79: **failed**;
+- now: submitted, with the CV in `_systemfield_resume`.
+Parser boxes ("Autofill from resume", "Autofill application", "Import resume
+from") are passed over whenever a real CV field is there.
+
+**Workday's "Sign in with email" screen.** Newer tenants first show only "Sign
+in with Google / LinkedIn / email", with no password box. The built-in flow did
+not see an account step there. Worse, the Workday engine then took that screen
+for a finished application: on the test page, v17.79 reported **"Application
+submitted — logged to your tracker" without signing in or sending anything**.
+Now the screen counts as the account step, and "Sign in with email" is pressed
+(never Google or LinkedIn). On the test page (`workday-auth.html?email_first=1`)
+it signs in and really submits. Workday's verification codes are also looked
+for from `myworkday.com`, the address Workday sends them from.
+
+**Confirmations that were missed:**
+- Ashby's "Your application was **successfully** submitted": the extra word
+  kept it from matching.
+- Lever sending you on to the company's own site with `LeverAppId=…` in the
+  address, which is a received application.
+- Recruitee's `…/applied` page.
+- Confirmations in German, Spanish, French, Italian, Dutch and Portuguese
+  ("Danke für deine Bewerbung!", "Hemos recibido tu solicitud", …).
+
+Lever's "Success!" after the CV upload is still not taken for a send.
+
+**Closed postings once a page is open:** Greenhouse's `?error=true`, Workable's
+`/oops`, Paylocity's `JobNotFound` and Lever's "Sorry, we couldn't find anything
+here" now end the job as "posting taken down". Before, it was filled for minutes
+and ended "no Submit control was found".
+
+**Two honeypots known only by id:** Workday's hidden `beecatcher` ("This input is
+for robots only") and BambooHR's `#nickname_hpcsaf`. Filling either one bins the
+application as spam, so neither is ever filled.
+
+**Paylocity:** "Fill out application with my resume" starts ticked, and the
+site's parser then rewrote typed fields (the name in capitals, the phone in a
+format the same form refuses). It is now unticked before filling.
+
+Tests: `tests/v1780.test.js` (49 checks, in `tests/run.sh`), and the browser
+tests `ashby.html` (with the decoy box) and `workday-auth.html?email_first=1`.
+
+## v17.81 — Workday, from AIHawk's Workday notes
+
+**The engine reads the page as you see it.** To tell which step it was on, the
+Workday engine read the page's raw text, which includes the page's own scripts.
+On the test page's "Sign in with email" screen, an inline script contains the
+words "Application Submitted", so the engine reported the application as sent
+while it was still at the sign-in. Any page whose scripts or hidden templates
+hold such words could do the same. The engine now reads only the visible text: when it works out
+which step it is on, and when it checks for "verify your email".
+
+**The honeypot is never typed into by the engine either.** Workday's hidden
+`beecatcher` field ("This input is for robots only", named `website`) was
+already skipped by the general fill (v17.80). The Workday engine types into
+fields by its own route, and now skips that field too.
+
+**One Workday posting is one job.** The same posting has many addresses: `/apply`,
+`/apply/applyManually`, `autofillWithResume`, another language (`en-GB`), another
+career site name, or another `wdN` server. Each one was a new job, so one posting
+could be queued and applied to twice. A Workday posting is now known by its
+company (tenant) and requisition id, as AIHawk does. This applies to:
+- adding to the Queue Manager;
+- the CSV import, for both "already applied" and "already queued";
+- the single-tab runner's "already applied" check.
+All other sites keep the address rule.
+
+**Submit is pressed once.** After Submit, Workday can leave the Review page and its
+Submit button on screen for some seconds before it moves to
+`/jobTasks/completed/application`. The SpeedyApply-driven loop took that page for
+a finished step and could press Submit again. The one-click Autofill could do the
+same after 15 seconds. Submit is now not pressed again for 20 seconds unless
+Workday shows an error.
+
+Tests: `tests/v1781.test.js` (47 checks, in `tests/run.sh`).
+
+## v17.82 — Workday engine: Submit on a step that is not Review
+
+On the "Sign in with email" test (v17.81), the Workday engine signed in, reached
+My Information, and stopped. It left no log line, and the job carried on with the
+built-in Workday flow, which finished it 8 seconds later.
+
+Why: that application has one step, My Information, and its only button is
+Submit. The engine presses Submit only on a step it knows as Review. On any other
+step, a Submit button ended the run with no word, and the host could only report
+"the engine stopped on this page without finishing". Some tenants could do the
+same: a last step under another name, or a step bar in a language the engine
+does not read.
+
+Now a Submit button on any step means that step is the last one:
+- the engine logs "Submit is on this step (…) — it is the last one";
+- a queue job, which may submit, is submitted by the engine itself;
+- a run that may not submit is held for you, as on Review;
+- off a step other than Review, only Workday's own confirmation counts as sent.
+  Leaving the page with no error is not taken as sent.
+
+On the test page the engine now fills and submits at 19s with no hand-over (27s
+before).
+
+Tests: `tests/v1782.test.js` (10 checks, in `tests/run.sh`). `tests/e2e/run.js`
+has a new `ENGINE_LOG=1` setting that prints the Workday engine's own run log.
+
+## v17.83 — Workday My Experience pause; salary currency dropdowns
+
+**The Workday engine no longer pauses on My Experience.** On every Workday test
+the engine paused there ("No Add button found" on Work Experience, or Education),
+and the built-in flow finished the step. The cause was not the engine.
+SpeedyApply's Workflow Add-on (`sa-enhancement.js`) runs on the same tab. With no
+SpeedyApply profile it fills nothing, but it presses "Save and Continue" as soon as
+a step's required fields are filled. On My Experience that came right after the
+engine filled the work entry, while it was still checking the entries. The page
+moved to Application Questions under it.
+
+Now, on Workday with no SpeedyApply profile, the add-on is told autofill is off,
+because the engine fills every step. This is answered by `ua-switch-gate.js`;
+SpeedyApply's own files are unchanged. With a SpeedyApply profile, it runs as
+before. On the Workday test the engine now fills every step itself, Work
+Experience and Education included, and submits at 32s (35s before).
+
+**Salary Expectation in Local Currency.** This field was a required dropdown of
+currencies (Euro, Pound Sterling, Irish Pound, …). It was answered with the salary
+figure, 60000, which matches no option, so it stayed empty. A plain `<select>`
+already got your currency; custom dropdowns and the Workday engine now do too.
+- The currency is that of your country: Ireland → Euro, the UK → Pound Sterling,
+  the US → US Dollar.
+- "Irish Pound" is never taken for Pound Sterling, and "Australian Dollar" never
+  for US Dollar.
+- A salary amount box still gets the figure.
+
+Tests: `tests/v1783.test.js` (20 checks, in `tests/run.sh`).
+
+## v17.84 — rebased onto Jobright 1.28.0
+
+Merged by the steps under "Applying the next Jobright patch".
+- **Copied as theirs** (none had edits of ours): `applied-success-popup`,
+  `contents`, `global.css`, and the autofill tutorial page's script and
+  styles (`tabs/autofill-tutorial.*`).
+- **New:** `paylocity-native-address-main.f5a4a980.js`. Their worker
+  registers it on Paylocity apply pages only (`recruiting.paylocity.com/.../Apply/*`,
+  page world, document start). It helps Paylocity's own address lookup box
+  take the address. It does not open tabs or send anything elsewhere.
+- **`helper-app.41ea2652.js`**: theirs, with our two edits re-applied by
+  `node tools/merge-helper-app.js` (both anchors found exactly once).
+- **`static/background/index.js`**: theirs, with our five `importScripts`
+  lines re-appended.
+  - `chrome.tabs.create` calls went from 11 to 7, so they open fewer tabs. All
+    of them still go through our guard.
+  - Unchanged counts: `active:!0` (4), `chrome.alarms` (6),
+    `action.onClicked` (1), page injections (41). There are still no `UA_`
+    messages, side panel, context menus or commands.
+- **Manifest:** version 1.28.0 only. Their content scripts, permissions and
+  resources are all present in ours. `_metadata/` and `update_url` were not
+  copied.
+
+On 1.28.0, these pass:
+- all unit checks;
+- the switch browser test, 18/18;
+- the leave-page test, 11/11;
+- the DOM units, 26/26, 4/4, 2/2 and 14/14.
+
+## v17.88 — Job Genie tailors first (all three extensions together)
+
+- When Job Genie (your CV tailoring extension) is tailoring and attaching this job's CV and cover letter, it marks the page. Jobright's Submit, on every site and on Workday, now waits until that mark is gone, so no application goes out with a half-tailored or missing CV. The panel says it is waiting for Job Genie.
+- The wait counts as work: it is never taken for a stalled job, and it is left out of the job's time limit and the queue watchdog. A ceiling of 6 minutes only covers a Job Genie that stopped answering. Without Job Genie there is no mark and nothing waits.
+- Test: tests/v1788.test.js (14 checks).
+
+## v17.87 — security code after Submit (Okta, live run with the real profile)
+
+- After Submit, Greenhouse asks for an 8-character security code it emails to you. The notice sits below the form, under a long job description, and Jobright only read the first 4,000 characters of the page, so it never saw the request, counted the code box as an empty field and failed the job. It now reads the start and the end of the page, finds the code length there, and fetches the code from your mailbox.
+- Greenhouse sends the code from no-reply@us.greenhouse-mail.io (or eu.). That address is now accepted when the mailbox is searched for the code.
+- Checked live on 9 Dec 2026: the code was found, typed in, and Okta showed "Thank you for applying. Your application has been received."
+- Test: tests/v1787.test.js (8 checks; the old code fails 3).
+
+## v17.86 — conflict-of-interest questions (Okta, live run with the real profile)
+
+- "Do you have any family members / relatives or personal relationships at <company> or its suppliers, partners or vendors?" and "Do you have any outside business activities (advisory, consulting, board roles, side businesses)?" fell through to the default Yes. Both are now No unless the profile names one (conflict_of_interest, outside_activities, relatives_at_company). "Conflict of interest" questions follow the same rule.
+- Test: tests/v1786.test.js (7 checks; the old code fails the two Okta ones).
+
+## v17.85 — audit: Workable, CSV import, answers, checkboxes, queue panel
+
+Found by running the queue on 30 offline mock forms (with a test profile and
+with the owner's real profile) and on live job pages with a test persona, where
+every request that would send an application was blocked.
+
+**Workable**
+- **False "done" fixed.** A `jobs.workable.com/view/…` link opens "Create an
+  account or log in", which asks for an email only. Its button was counted as
+  submitting the application, and the job was marked done with nothing sent.
+  An email-only sign-in page now counts as an account wall, like one with a
+  password box, so a press there is never a submission.
+- **Board links go to the company form.** The worker looks the job up on
+  Workable's board and on the company's Workable page, matching the exact title
+  (then the city when one title is posted in several cities), and opens
+  `apply.workable.com/j/<code>/apply`, which needs no account. On 15 live Dublin
+  board jobs, 9 matched; the other 6 are posted only on the board. Those are
+  skipped with the reason, and no account is created for them.
+- **Address.** Workable fills the address from the visitor's connection
+  ("Roubaix, France"). A value that is not your town, and that you did not
+  type, is replaced.
+- **Hidden city / postcode / country boxes left alone.** They are catchers for
+  the browser's own autofill (`aria-hidden`, no tab stop). Workable merges what
+  lands in them into the address, which ended up holding "Dublin, D02 X285,
+  Ireland" three times. They are now treated as bot traps whatever their
+  `autocomplete` value.
+- **CV attached.** Workable's CV box is `<input data-ui="resume">` with a
+  generated id and no CV wording. The CV finder now reads `data-ui` and
+  `data-qa`.
+- **Text-box questions.** Salary expectations, notice period and other known
+  questions asked in a textarea get their answer from your profile, not the
+  paragraph about your last job.
+- Live result on Civic (Structural Design Engineer, Dublin): board link →
+  company form, 9/9 required fields, CV attached, submit pressed (the send was
+  blocked by the test harness).
+
+**Answers**
+- **Post-employment and restrictive-covenant questions → "No".** "Are you bound
+  by a non-compete / non-solicit / post-employment restriction?" got the company
+  name, which matched no option, and the dropdown fell back to its first option,
+  "Yes" (live GitLab form). Also added to the Workday engine's sensitive list
+  and the Workday i18n patterns.
+- **Seeded prose loses to your profile.** Cover letter, why this company, tell
+  us about yourself, what makes you unique, anything else, and compensation
+  requirement are built from your profile first. Your own saved answer still
+  wins over both.
+- **Checkbox groups.** Boxes sharing a `name` are one question whatever their
+  number. On a live Lever form all ~35 language boxes were ticked; now only
+  English is.
+- **Location pickers.** Mocks now list Dublin, Ireland next to Dublin, Ohio and
+  other decoys; Ireland is picked on Ashby, Greenhouse and Lever.
+
+**CSV import**
+- Column-aware: the job link column is scored by its header and contents.
+  Company website, LinkedIn and profile columns are skipped. Excel's `sep=`
+  first line is handled. Title and company are carried into the queue.
+- A file with no header still gets the loose link scan.
+- Rows with no job link are reported as "N without a job link", with their
+  spreadsheet row numbers (up to 5), and a partial import is shown in amber.
+
+**Queue panel**
+- The company is shown under each job title.
+- Times under 10 seconds read "just now". Zero counters are dimmed.
+
+**Greenhouse (Fin / Intercom, live form copied into `tests/e2e/greenhouse-fin.html`)**
+- **Export control answered "Yes".** "Are you a citizen, national or permanent
+  resident of Iran, Cuba, North Korea or Syria?" and "Do you hold an ADDITIONAL
+  citizenship…?" were decided No, then the option matcher read them as
+  right-to-work questions and picked "Yes". The right-to-work rule now leaves
+  both to their own rules. "In which country did you obtain citizenship first?"
+  is N/A when you have one nationality (an "N/A" option is no longer thrown away
+  as a placeholder when it is the answer).
+- **Right to work with sentence options** ("I am authorised to work in the
+  country…", "My current work authorisation requires sponsorship…"): the
+  option saying you can work here without sponsorship.
+- **"Current Location" as a list of countries** gets your country.
+- **"How did you hear about this job?"** with no LinkedIn option: Job Board,
+  then Social Media, then Other.
+- That sentence-option rule is used only when no option opens with Yes / No.
+  On GitLab's "Will you require sponsorship for a visa…?" (No / Yes, EU Blue
+  Card / …) a leading "Yes" means you need a visa. The mock carries GitLab's
+  exact list, answered "No".
+- Result: all 12 dropdowns of the mock right, form submits (live it left 4
+  required ones empty and 2 wrong).
+
+**Ashby, Teamtailor and others**
+- **Phone got "Yes".** Ashby's phone box sits above the SMS-consent question;
+  its question text took that in and a saved "Yes" won. Name, email and phone
+  now always come from your profile first.
+- "Legal Name" is your full name.
+- "Please elaborate on your experience …" gets what your profile shows, not
+  "N/A".
+- "Where do you plan on working from (for payroll tax purposes)?", "Where are
+  you based (country and city)?" and location text boxes: "Dublin, Ireland" instead of "Dublin,
+  Dublin" (the state is kept only for the US, Canada and Australia).
+- **Teamtailor CV.** Teamtailor's uploader (Dropzone) took the file but shows it
+  as a plain link in the upload box, so the CV was reported as never attached
+  and the run moved on. A box naming the CV, holding the file name, with no
+  upload error, now counts.
+- "Are you currently employed by (None of the above / SAP company / SAP
+  partner)?" → None of the above.
+
+**SpeedyApply's "N required fields need you" box** is removed again when the
+page replaces `<body>` (it observes the whole document and re-checks every
+0.7 s).
+
+Tests: `tests/v1785.test.js` (42 checks), plus new checks in `fill.test.js`,
+`queue-panel.test.js` and `csv-parsers.test.js`. `tests/run.sh`: 2,942 checks,
+all passing. 31 mock forms with a Dublin profile: all regular mocks submit.
+
+Not verified: the final send on any live site (blocked on purpose), and pages
+behind reCAPTCHA or hCaptcha (GitLab, Palantir).

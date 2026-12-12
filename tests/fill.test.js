@@ -851,6 +851,18 @@ ${body('optionIndexForDecision')}
   Object.assign(exports, { optionPolarity, optionIndexForDecision, workAuthOptionIndex });
 `)(optCtx);
 
+/* v17.85 — live on Fin's Greenhouse form: export control and second citizenship
+   were decided "No" and then mapped onto the "Yes" option, because the option
+   matcher read them as right-to-work questions. */
+{
+  const EMB = 'US Export Control laws 2026: Are you a citizen, national or permanent resident of Iran, Cuba, North Korea or Syria? *';
+  const ADD = 'US Export Control laws 2026: Do you hold an ADDITIONAL citizenship, nationality, or permanent residency of any other country that is NOT Iran, Cuba, Syria or North Korea? *';
+  eq('export control: "No" lands on No', ['Yes', 'No'][optCtx.optionIndexForDecision(['Yes', 'No'], 'no', EMB)], 'No');
+  eq('second citizenship: "No" lands on No (N/A / Yes / No)', ['N/A', 'Yes', 'No'][optCtx.optionIndexForDecision(['N/A', 'Yes', 'No'], 'no', ADD)], 'No');
+  eq('a real right-to-work question still uses the stance matcher',
+    optCtx.optionIndexForDecision(['I am authorised to work in the country which this role is located (citizen, permanent resident etc)', 'My current work authorisation requires sponsorship or renewal now or in the future.'], 'yes', 'Are you authorised to work in the country in which this role is located?'), 0);
+}
+
 for (const [text, want] of [
   ['Yes, I am authorized to work in the US without sponsorship', 1],
   ['Yes', 1],
@@ -1162,6 +1174,11 @@ eq('a signature box wants the applicant\'s name typed in',
 eq('an upload-a-signature-image field is NOT typed into',
   /&& !\/upload\|image\|file\/\.test\(l\)/.test(guessSrc), true);
 eq('a "today\'s date" box is recognised', /today\.\?s date\|date signed\|signature date/.test(guessSrc), true);
+eq('v17.85: a restriction question naming your employer is answered No before the company rule',
+  guessSrc.indexOf("post.?employment|employment agreements?|non.?compet") > 0 &&
+  guessSrc.indexOf("post.?employment|employment agreements?|non.?compet") < guessSrc.indexOf('/company|employer|current.?company/.test(l)'), true);
+eq('v17.85: a Yes/No question mentioning a company never gets the company name',
+  /\/company\|employer\|current\.\?company\/\.test\(l\) && !looksLikeYesNoQuestion\(label\)/.test(guessSrc), true);
 
 const today = new Date();
 const p2 = (n) => String(n).padStart(2, '0');
@@ -1413,7 +1430,7 @@ eq('the old catch-all skip message is gone',
 /* The slot filler is serial, so a flat 800ms per tab cost ten seconds of every
    refill at a concurrency of 12 — pure dead time in a bulk run. */
 console.log('tab opening scales with the batch');
-const fill = orch.slice(orch.indexOf('async function fillSlots'), orch.indexOf('async function fillSlots') + 4000);
+const fill = orch.slice(orch.indexOf('async function fillSlots'), orch.indexOf('async function fillSlots') + 7000);   // v17.80: the closed-posting check sits before the tab opening
 eq('the pause shrinks as the batch grows',
   /if \(cfg\.interJobDelayMs && toOpen\.length > 1\) \{\n          const per = Math\.max\(60, Math\.min\(cfg\.interJobDelayMs, Math\.round\(1200 \/ toOpen\.length\)\)\);/.test(fill), true);
 eq('a single job still gets the full configured pause',
@@ -2288,7 +2305,7 @@ const gnj = body('goToNextJob');
 eq('the runner asks the worker to move it, rather than setting location',
   /chrome\.runtime\.sendMessage\(\{ type: 'UA_NAV_NEXT', url \}/.test(gnj), true);
 eq('and the queue calls that instead of assigning location.href',
-  /setTimeout\(\(\) => \{ goToNextJob\(n\.url\); \}, delay\);/.test(src), true);
+  /setTimeout\(async \(\) => \{[\s\S]{0,900}?goToNextJob\(n\.url\);\n        \}, delay\);/.test(src), true);
 eq('no bare location.href hop is left in the queue runner',
   /setTimeout\(\(\) => \{ location\.href = n\.url; \}, delay\)/.test(src), false);
 /* A worker that is asleep, or a page outside the extension, must not strand the
@@ -2742,6 +2759,12 @@ console.log('v17.4 — the answer bank, native radios, the form\'s own error mes
   eq('a seed matching 2 of its 3 words is not used (the decider answers instead)', match('Have you previously worked for Acme?'), '');
   const withMine = mk([...SEED, { keywords: ['previously', 'worked', 'acme'], response: 'Yes', manual: true }]);
   eq('your own entry still matches', withMine('Have you previously worked for Acme?'), 'Yes');
+  // v17.85: the seeded prose never beats the profile-built letter / why / about.
+  eq('v17.85: the seeded cover letter is not used', match('Cover Letter'), '');
+  eq('v17.85: the seeded "tell us about yourself" is not used', match('Tell us about yourself'), '');
+  eq('v17.85: the seeded "why do you want to work here" is not used', match('Why do you want to work here?'), '');
+  const myLetter = mk([...SEED, { keywords: ['cover', 'letter'], response: 'My own letter text.', manual: true }]);
+  eq('v17.85: a letter you saved yourself still wins', myLetter('Cover Letter'), 'My own letter text.');
 
   // 2. A sentence cannot be squeezed onto a yes/no knockout.
   eq('a saved sentence on a sponsorship knockout is dropped',
@@ -3061,6 +3084,10 @@ console.log('v17.14: react-select answers, knockouts, dates, popups, Workday ove
 
   eq('"Have you ever interviewed at Anthropic before?" → no', koCtx.decide('have you ever interviewed at anthropic before?'), 'no');
   eq('"Have you previously interviewed with us?" → no', koCtx.decide('have you previously interviewed with us?'), 'no');
+  // v17.85, from a live GitLab Greenhouse form.
+  eq('v17.85: post-employment restrictions → no', koCtx.decide('are you subject to any employment agreements and/or post-employment restrictions with your current employer or a past employer?'), 'no');
+  eq('v17.85: non-solicitation agreement → no', koCtx.decide('are you bound by a non-solicitation agreement?'), 'no');
+  eq('v17.85: "authorized to work" still yes', koCtx.decide('are you legally authorized to work in ireland?'), 'yes');
 
   // A start date that has passed is moved forward; words and future dates are kept.
   const fd = {};
@@ -3244,14 +3271,14 @@ console.log('v17.21: Oracle Recruiting Cloud — address, self-identification pi
     ${gc('ORACLE_POSTCODE_DEFAULT')}${gc('UK_POSTCODE_RE')}${gc('COUNTRY_NAME_RE')}${body('oracleAddressPlan')}
     exports.plan = oracleAddressPlan;`)(a, store);
   (async () => {
-    const pl = await a.plan({ address: 'United Kingdom', address_line_2: '37 Newnham Rd', country: 'Ireland', city: 'Dublin' });
+    const pl = await a.plan({ address: 'United Kingdom', address_line_2: '21 Mount Andrew Crescent', country: 'Ireland', city: 'Dublin' });
     eq('the postcode is SW1W 0RH', pl.postcode, 'SW1W 0RH');
     eq('…so the country is the United Kingdom (the postcode list follows it)', pl.country, 'United Kingdom');
     eq('…and the town London', pl.city, 'London');
     eq('a country name is never the street', pl.line1, '');
-    eq('a country name is recognised as one', pl.looksCountry('United Kingdom') && pl.looksCountry('Ireland') && !pl.looksCountry('37 Newnham Rd'), true);
-    const p2 = await a.plan({ address: '37 Newnham Rd', country: 'United Kingdom' });
-    eq('the profile street goes on Line 1', p2.line1, '37 Newnham Rd');
+    eq('a country name is recognised as one', pl.looksCountry('United Kingdom') && pl.looksCountry('Ireland') && !pl.looksCountry('21 Mount Andrew Crescent'), true);
+    const p2 = await a.plan({ address: '21 Mount Andrew Crescent', country: 'United Kingdom' });
+    eq('the profile street goes on Line 1', p2.line1, '21 Mount Andrew Crescent');
     store.ua_oracle_address = { postcode: 'D02 P820', country: 'Ireland', city: 'Dublin' };
     const p3 = await a.plan({ address: '1 Grand Canal Square' });
     eq('ua_oracle_address overrides it', [p3.postcode, p3.country, p3.city, p3.uk].join('|'), 'D02 P820|Ireland|Dublin|false');
@@ -3975,7 +4002,8 @@ console.log('v17.39: Workday = SpeedyApply only; this extension signs in / creat
   eq('errors SpeedyApply left fail the job only when nobody is answering them', /Date\.now\(\) - errorsSince > STUCK_MS && quiet > 30000/.test(sa), true);
   eq('SpeedyApply add-on\'s "N required fields need you" box is hidden', /st\.textContent = '#sa-status\{display:none!important\}';/.test(src), true);
   { const gate = fs.readFileSync(path.join(path.dirname(process.argv[2]), 'ua-switch-gate.js'), 'utf8');
-    eq('…and removed whenever it is added, even on sites that rebuild <head>', /getElementById\('sa-status'\); if \(b\) b\.remove\(\);/.test(gate) && /new MutationObserver\(zap\)\.observe\(document\.body, \{ childList: true \}\)/.test(gate), true); }
+    eq('…and removed whenever it is added, even on sites that rebuild <head>', /getElementById\('sa-status'\); if \(b\) b\.remove\(\);/.test(gate) && /mo = new MutationObserver\(zap\); mo\.observe\(document\.body, \{ childList: true \}\)/.test(gate), true);
+    eq('v17.85: …and after the page replaces <body> (live Greenhouse)', /observe\(document\.documentElement, \{ childList: true \}\)/.test(gate) && /watched !== document\.body/.test(gate) && /setInterval\(watch, 700\)/.test(gate), true); }
   eq('…but never on a step showing errors (that would only re-validate an empty field)', sa.indexOf('} else if (wdPageErrors()) {') < sa.indexOf('} else if (quiet > STILL_MS && pressed < 3) {'), true);
 }
 
@@ -4295,7 +4323,7 @@ console.log('v17.57: each job on its own page; one Workday account record; codes
   })());
 
   // 3. Verification codes: the length the page asks for; one click to allow Gmail.
-  const lenOf = (text, boxes = []) => new Function('document', 'codeBoxGroup', `${src.match(/  const NUM_WORDS = [^\n]*\n/)[0]}${body('verificationCodeLength')}\nreturn verificationCodeLength;`)(
+  const lenOf = (text, boxes = []) => new Function('document', 'codeBoxGroup', `${src.match(/  const NUM_WORDS = [^\n]*\n/)[0]}${src.includes('function pageHeadAndTail(') ? body('pageHeadAndTail') : ''}${body('verificationCodeLength')}\nreturn verificationCodeLength;`)(
     { body: { innerText: text } }, () => boxes)();
   eq('Greenhouse "enter the 8-character code" → 8', lenOf('A verification code was sent to you. To submit your application, enter the 8-character code to confirm you\'re a human.'), 8);
   eq('Oracle "digit 1 of six" boxes → 6', lenOf('Enter verification code digit 1 of six.'), 6);
@@ -4326,4 +4354,31 @@ console.log('v17.57: each job on its own page; one Workday account record; codes
   const dcb = body('dialCodeBeside');
   eq('a picker named "Country calling code" beside the phone box gives the code, so the box gets the local number',
     /country \(calling \|dial\(l\?ing\)\? \)\?code\|calling code/.test(dcb), true);
+}
+
+/* ── v17.79: the Workday account step with no usable email ── */
+console.log('v17.79: no email of yours for the Workday account → skipped at once, with the reason');
+{
+  const fwca = body('fillWorkdayCreateAccount');
+  eq('no email (only a placeholder, or none) is a dead end, not "working" for ever',
+    /if \(!email\) return wdNoEmailDeadEnd\(\);\n    if \(!pw\) return 'working';/.test(fwca) && !/if \(!email \|\| !pw\) return 'working';/.test(fwca), true);
+  const mk = (stored, profileEmail) => {
+    const state = { _authSkip: false, _authDeadEnd: '', logs: [] };
+    const fn = new Function('st', 'getProfile', 'LOG', 'DIAG', 'location', 'state',
+      `let _authSkip = false, _authDeadEnd = '';\n${body('wdNoEmailDeadEnd')}\nreturn async () => { const r = await wdNoEmailDeadEnd(); state._authSkip = _authSkip; state._authDeadEnd = _authDeadEnd; return r; };`)(
+      { get: async () => stored }, async () => ({ email: profileEmail }), (m) => state.logs.push(m), () => {}, { hostname: 'acme.wd1.myworkdayjobs.com' }, state);
+    return { run: fn, state };
+  };
+  asyncChecks.push((async () => {
+    const a = mk('default@lazyapply.com', '');
+    eq('LazyApply\'s default@lazyapply.com: the job stops (stop)', await a.run(), 'stop');
+    eq('…is skipped, not failed or left to stall', a.state._authSkip, true);
+    eq('…and says which placeholder it found and where to add your email',
+      /"default@lazyapply\.com"\) is a placeholder/.test(a.state._authDeadEnd) && /Your Autofill Information/.test(a.state._authDeadEnd), true);
+    const b = mk('', '');
+    await b.run();
+    eq('no email saved at all: says "none is saved"', /none is saved/.test(b.state._authDeadEnd), true);
+  })());
+  eq('a known dead end ends the job within 3s, as skipped with its reason (not "Stalled — no progress")',
+    /stallIv = uaEvery\(\(\) => \{\n      if \(finalized\) return;[\s\S]{0,420}if \(jobDeadEnded\(\)\) \{\n        LOG\('Job ends here: ' \+ _authDeadEnd\);\n        finalize\('skipped', _authDeadEnd\);/.test(src), true);
 }
