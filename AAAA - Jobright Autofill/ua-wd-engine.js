@@ -3208,6 +3208,8 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     return holdForReview(ctx, btn);
   }
   async function submitApplication(ctx, btn, from = "review") {
+    // [ua] v17.88 — Job Genie still tailoring this job's CV and cover letter: wait for it.
+    try { if (globalThis.__uaJgWait) await globalThis.__uaJgWait((m) => ctx.log(m)); } catch (_) {}
     ctx.log("Submitting the application");
     await humanClick(btn);
     await sleep(500);

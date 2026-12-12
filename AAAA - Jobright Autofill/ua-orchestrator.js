@@ -984,10 +984,11 @@
         /* Past the per-job cap but the tab says it is still working and has beaten
            recently: the tab extends its own cap in that case, so do not kill it from
            here — up to the tab's hard ceiling plus a margin for it to report. */
-        if (j.startedAt && Date.now() - j.startedAt > cfg.jobTimeoutMs &&
+        const ran = Date.now() - (j.startedAt || 0) - (j.jgWaitMs || 0);   // Job Genie's tailoring wait left out
+        if (j.startedAt && ran > cfg.jobTimeoutMs &&
             j.working && j.beatAt && Date.now() - j.beatAt < 15000 &&
-            Date.now() - j.startedAt < Math.max(cfg.jobTimeoutMs, JOB_HARD_CEIL_MS + 60000)) continue;
-        if (j.startedAt && Date.now() - j.startedAt > cfg.jobTimeoutMs) {
+            ran < Math.max(cfg.jobTimeoutMs, JOB_HARD_CEIL_MS + 60000)) continue;
+        if (j.startedAt && ran > cfg.jobTimeoutMs) {
           j.status = 'timeout';
           j.error = `Watchdog: no result in ${Math.round(cfg.jobTimeoutMs / 60000)} min`;
           j.completedAt = Date.now();
@@ -1379,6 +1380,8 @@
             j.beatAt = Date.now();
             j.stage = String(msg.stage || '').slice(0, 60);
             if (typeof msg.pct === 'number') j.pct = msg.pct;
+            // Time spent waiting for Job Genie's tailoring is not the job's.
+            if (typeof msg.jgWaitMs === 'number') j.jgWaitMs = Math.max(0, msg.jgWaitMs);
             // Whether the tab is still doing work — lets the watchdog tell a slow
             // job (verification email, multi-page Workday) from a stuck one.
             j.working = !!msg.busy || (typeof msg.idleMs === 'number' && msg.idleMs < JOB_RECENT_PROGRESS_MS);

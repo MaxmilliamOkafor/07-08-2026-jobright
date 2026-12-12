@@ -6932,6 +6932,44 @@
     try { return await fn(); }
     finally { _busyDepth--; noteProgress(what); }
   }
+  /* [ua] v17.88 — JOB GENIE TAILORS FIRST (11 Dec 2026). Job Genie (the
+     user's own CV tailoring extension) marks the page while it tailors and
+     attaches this job's CV and cover letter (data-jobgenie-tailor =
+     "working|<time>"). Submit waits until the mark is gone, so an application
+     never goes out with a half-tailored or missing CV. The wait counts as
+     work (no stall), and is left out of this job's time limit. A ceiling of
+     6 minutes only covers a Job Genie that stopped answering. */
+  const JG_FRESH_MS = 100000;
+  const JG_WAIT_MAX_MS = 6 * 60 * 1000;
+  let _jgWaitedMs = 0, _jgWaitStart = 0;
+  function jobGenieTailoring() {
+    try {
+      const m = /^working\|(\d+)$/.exec(document.documentElement.getAttribute('data-jobgenie-tailor') || '');
+      return !!m && Date.now() - Number(m[1]) < JG_FRESH_MS;
+    } catch (_) { return false; }
+  }
+  function jgWaited() { return _jgWaitedMs + (_jgWaitStart ? Date.now() - _jgWaitStart : 0); }
+  async function waitForJobGenie(log) {
+    if (!jobGenieTailoring() || _jgWaitStart) return false;
+    const say = typeof log === 'function' ? log : LOG;
+    say('Job Genie is still tailoring the CV and cover letter: Submit waits until both are attached');
+    _jgWaitStart = Date.now();
+    try {
+      while (jobGenieTailoring() && Date.now() - _jgWaitStart < JG_WAIT_MAX_MS) {
+        noteProgress('waiting for Job Genie to finish tailoring');
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      const took = Math.round((Date.now() - _jgWaitStart) / 1000);
+      say(jobGenieTailoring() ? 'Job Genie gave no answer for 6 minutes: going on' : `Job Genie finished tailoring after ${took}s`);
+      await new Promise((r) => setTimeout(r, 1500));   // the attach settles on the form
+    } finally {
+      _jgWaitedMs += Date.now() - _jgWaitStart;
+      _jgWaitStart = 0;
+      noteProgress('Job Genie tailoring finished');
+    }
+    return true;
+  }
+  try { globalThis.__uaJgWait = waitForJobGenie; globalThis.__uaJgTailoring = jobGenieTailoring; } catch (_) {}
   function stalledFor() { return Math.max(0, Date.now() - _lastProgressAt - frozenSince(_lastProgressAt)); }
   function isStalled() { return stalledFor() > _stallLimitMs; }
   /* The per-job cap is a wall clock, and a wall clock cannot tell a stuck job from
@@ -6947,11 +6985,11 @@
   // What is left of this job's time limit, counted from when the job started
   // (frozen time left out), never less than a second.
   function jobTimeLeft(startedAt) {
-    const age = Math.max(0, Date.now() - (startedAt || Date.now()) - frozenSince(startedAt));
+    const age = Math.max(0, Date.now() - (startedAt || Date.now()) - frozenSince(startedAt) - (typeof jgWaited === 'function' ? jgWaited() : 0));
     return Math.max(1000, qTimeout - age);
   }
   function jobTimeoutExtension(startedAt) {
-    const age = Math.max(0, Date.now() - (startedAt || Date.now()) - frozenSince(startedAt));
+    const age = Math.max(0, Date.now() - (startedAt || Date.now()) - frozenSince(startedAt) - (typeof jgWaited === 'function' ? jgWaited() : 0));
     const ceil = Math.max(JOB_HARD_CEIL_MS, qTimeout);
     if (age >= ceil) return 0;
     if (!isBusy() && stalledFor() >= JOB_RECENT_PROGRESS_MS) return 0;
@@ -7677,6 +7715,8 @@
       'button[data-qa="submit-application"]',
     ];
 
+    // Job Genie still tailoring this job's CV and cover letter: wait for it.
+    if (await waitForJobGenie()) { await guaranteeRequiredFields(); await sleep(300); }
     // Try submit — ALWAYS attempt this (do NOT gate on our own `missing` heuristic).
     // getMissingRequired() is a best-effort guess and can false-positive (e.g. on
     // custom radio/checkbox widgets it doesn't fully recognize) — gating submit on it
@@ -13862,7 +13902,7 @@
       try {
         chrome.runtime.sendMessage({
           type: 'UA_JOB_PROGRESS', id: c.id, stage: isBusy() ? _busyWhat : _lastProgressWhat,
-          idleMs: stalledFor(), busy: isBusy(), pct,
+          idleMs: stalledFor(), busy: isBusy(), pct, jgWaitMs: jgWaited(),
         }, () => void chrome.runtime.lastError);
       } catch (_) {}
     };

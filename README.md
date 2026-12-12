@@ -5702,6 +5702,12 @@ On 1.28.0, these pass:
 - the leave-page test, 11/11;
 - the DOM units, 26/26, 4/4, 2/2 and 14/14.
 
+## v17.88 — Job Genie tailors first (all three extensions together)
+
+- When Job Genie (your CV tailoring extension) is tailoring and attaching this job's CV and cover letter, it marks the page. Jobright's Submit, on every site and on Workday, now waits until that mark is gone, so no application goes out with a half-tailored or missing CV. The panel says it is waiting for Job Genie.
+- The wait counts as work: it is never taken for a stalled job, and it is left out of the job's time limit and the queue watchdog. A ceiling of 6 minutes only covers a Job Genie that stopped answering. Without Job Genie there is no mark and nothing waits.
+- Test: tests/v1788.test.js (14 checks).
+
 ## v17.87 — security code after Submit (Okta, live run with the real profile)
 
 - After Submit, Greenhouse asks for an 8-character security code it emails to you. The notice sits below the form, under a long job description, and Jobright only read the first 4,000 characters of the page, so it never saw the request, counted the code box as an empty field and failed the job. It now reads the start and the end of the page, finds the code length there, and fetches the code from your mailbox.
