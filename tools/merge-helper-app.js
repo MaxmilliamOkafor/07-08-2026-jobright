@@ -10,4 +10,9 @@ once(/let (\w)=\(\{open:e,onConfirm:t,onCancel:r\}\)=>\{let n=\(0,(\w)\.useConta
 // 2. their standard autofill stands down on a tab our run owns
 once(/function (\w)\(e\)\{return (\w)\(e\.targetName\)\?\.canStartStandardAutofill\?\.\(e\)\?\?!1\}function (\w)\(e\)\{return \2\(e\.targetName\)\?\.hasStandardAutofillSignal\?\.\(e\)\?\?\1\(e\)\}/,
  (_m,c,g,h)=>`function ${c}(e){/*[ua] our run owns this tab: Jobright does not start a second filler*/try{if(globalThis.__uaOwnsAutofill?.(e&&e.targetName))return!1}catch(_){}return ${g}(e.targetName)?.canStartStandardAutofill?.(e)??!1}function ${h}(e){try{if(globalThis.__uaOwnsAutofill?.(e&&e.targetName))return!1}catch(_){}return ${g}(e.targetName)?.hasStandardAutofillSignal?.(e)??${c}(e)}`,'standard-autofill');
+// 3. [v17.89] job ad guard: the page copy sent to Jobright's AI loses hidden notes and commands
+once(/(\w)=(\w)\.cloneNode\(!0\);\1\.querySelectorAll\("\[data-plasmo\], plasmo-csui, \[id\^='plasmo'\]"\)/,
+ (_m,r,e)=>`${r}=${e}.cloneNode(!0);/*[ua] v17.89 job ad guard: hidden notes and commands to AI tools never reach Jobright's AI*/try{let g=globalThis.JobAdGuard;if(g){let c=g.cleanClone(${e},${r});c.removed.length&&console.warn("[jobright] Job ad guard: left out",c.removed.length,"hidden or AI-directed line(s) before sending the page:",c.removed)}}catch(_g){}${r}.querySelectorAll("[data-plasmo], plasmo-csui, [id^='plasmo']")`,'job-ad-guard');
+const guard=fs.readFileSync(require('path').join(__dirname,'..','AAAA - Jobright Autofill','ua-job-ad-guard.js'),'utf8');
+s='/*[ua] job-ad-guard begin (copy of ua-job-ad-guard.js)*/\n'+guard+'\n/*[ua] job-ad-guard end*/\n'+s;
 fs.writeFileSync(dst,s);console.log('helper-app merged');
