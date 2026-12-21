@@ -18,7 +18,7 @@
     },
     "default_title": "Jobright Autofill"
   },
-  "version": "1.28.0",
+  "version": "1.29.0",
   "author": "Jobright.ai",
   "name": "Jobright Autofill – Instant Job Applications, Job Match, AI Tailor Resume",
   "description": "1-click to autofill millions of job applications. The best way to manage job hunt and tailor resumes — Trusted by 500K+ job seekers",
@@ -177,6 +177,17 @@
         "https://crcldu.com/*"
       ],
       "run_at": "document_start",
+      "css": []
+    },
+    {
+      "matches": [
+        "https://*/*"
+      ],
+      "js": [
+        "mcp-content-bridge.da2752d5.js"
+      ],
+      "all_frames": false,
+      "run_at": "document_idle",
       "css": []
     },
     {

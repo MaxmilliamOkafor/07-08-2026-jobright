@@ -128,6 +128,9 @@ node tests/v1788.test.js "$EXT" || fails=$((fails + 1))
 step "v17.89 — a job ad cannot command Jobright's AI (hidden notes and commands left out)"
 node tests/v1789.test.js "$EXT" || fails=$((fails + 1))
 
+step "v17.90: Jobright's panel obeys the Autofill switch"
+node tests/v1790.test.js "$EXT" || fails=$((fails + 1))
+
 step "Queue engine (service worker)"
 node tests/orchestrator.test.js "$EXT/ua-orchestrator.js" || fails=$((fails + 1))
 

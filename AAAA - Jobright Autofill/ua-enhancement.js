@@ -12186,7 +12186,16 @@
   }
 
   // ===================== LINKEDIN EASY APPLY =====================
+  /* v17.90 — Job Genie's LinkedIn Easy Apply driver marks the page
+     (data-jg-linkedin="on") while it is on. Two drivers in one Easy Apply
+     dialog press Next/Submit against each other: steps get skipped and a
+     half-filled application can go out. Job Genie owns Easy Apply there. */
+  function jobGenieOwnsLinkedIn() {
+    try { return /(^|\.)linkedin\.com$/i.test(location.hostname) && document.documentElement.getAttribute('data-jg-linkedin') === 'on'; }
+    catch (_) { return false; }
+  }
   async function linkedinEasyApply() {
+    if (jobGenieOwnsLinkedIn()) { LOG('LinkedIn Easy Apply: Job Genie is driving Easy Apply on this page — standing down'); return; }
     LOG('LinkedIn Easy Apply automation starting...');
     // Click the Easy Apply button if on a job listing
     const easyApplyBtn = await findByText('button', /easy apply/i, 5000);
@@ -18940,6 +18949,7 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
   // ===================== ATS DISPATCHER =====================
   async function dispatchATSAutomation() {
     if (autoStopped()) { LOG(`dispatchATSAutomation: not running (${window.__uaAutoReason ? window.__uaAutoReason() : 'automation off'})`); return; }
+    if (jobGenieOwnsLinkedIn()) { LOG('dispatchATSAutomation: Job Genie is driving LinkedIn Easy Apply here — not running'); return; }
     // A queue job or the in-page runner owns the flag for its whole lifetime; a
     // Fully-Automated dispatch only borrows it and must hand it back. Leaving it
     // set kept the automation gate open on this page even after the toggle was
@@ -23092,4 +23102,74 @@ a[href*="/checkout" i],
       chrome.runtime.sendMessage({ type: 'UA_TAILOR_INTENT' }, () => void chrome.runtime.lastError);
     } catch (_) {}
   }, true);
+})();
+
+/* v17.90 — the Autofill switch takes effect at once in tabs already open.
+   The worker sends UA_JR_VISIBILITY to every tab when the switch moves:
+   show:false hides Jobright's panel and its pop-ups here and stops Jobright's
+   own pre-fill from starting (helper-app asks globalThis.__uaJrHidden); show:true
+   brings them back. A tab you opened Jobright on yourself, a run's tab and
+   jobright.ai always get show:true. */
+(function () {
+  'use strict';
+  if (window.__uaJrVisibility) return;
+  window.__uaJrVisibility = true;
+  if (window.self !== window.top) return;
+  const CSS_ID = 'ua-jr-off-css';
+  // Jobright stamps its panel host with an INLINE "display:block !important",
+  // which beats any stylesheet rule: the host itself is hidden inline too,
+  // re-hidden if Jobright re-stamps it, and given back exactly on ON.
+  const SEL = 'plasmo-csui,#jobright-helper-plugin,[id^="plasmo-"],[data-plasmo]';
+  const KEEP = 'data-ua-jr-display';
+  let watcher = null;
+  function hideEl(el) {
+    try {
+      if (!el || !el.style || el.closest && el.closest('[id^="ua-"]')) return;
+      if (el.style.getPropertyValue('display') === 'none' && el.style.getPropertyPriority('display') === 'important') return;
+      if (!el.hasAttribute(KEEP)) el.setAttribute(KEEP, (el.style.getPropertyValue('display') || '') + '|' + (el.style.getPropertyPriority('display') || ''));
+      el.style.setProperty('display', 'none', 'important');
+    } catch (_) {}
+  }
+  function hideAll() { try { document.querySelectorAll(SEL).forEach(hideEl); } catch (_) {} }
+  function restoreAll() {
+    try {
+      document.querySelectorAll('[' + KEEP + ']').forEach((el) => {
+        const [v, pr] = String(el.getAttribute(KEEP)).split('|');
+        el.removeAttribute(KEEP);
+        if (v) el.style.setProperty('display', v, pr || ''); else el.style.removeProperty('display');
+      });
+    } catch (_) {}
+  }
+  function apply(show) {
+    try {
+      globalThis.__uaJrHidden = !show;
+      const old = document.getElementById(CSS_ID);
+      if (show) {
+        if (watcher) { watcher.disconnect(); watcher = null; }
+        if (old) old.remove();
+        restoreAll();
+        return;
+      }
+      if (!old) {
+        const s = document.createElement('style');
+        s.id = CSS_ID;
+        s.textContent = SEL + '{display:none !important;pointer-events:none !important}';
+        (document.head || document.documentElement).appendChild(s);
+      }
+      hideAll();
+      if (!watcher && typeof MutationObserver === 'function') {
+        let queued = false;
+        watcher = new MutationObserver(() => { if (queued) return; queued = true; setTimeout(() => { queued = false; if (globalThis.__uaJrHidden) hideAll(); }, 0); });
+        watcher.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });
+      }
+    } catch (_) {}
+  }
+  window.__uaJrApplyVisibility = apply;
+  try {
+    chrome.runtime.onMessage.addListener((m) => {
+      if (!m || m.type !== 'UA_JR_VISIBILITY') return;
+      apply(m.show === true);
+      try { console.log('[UA] Jobright panel ' + (m.show === true ? 'shown' : 'hidden') + ' here (Autofill switch)'); } catch (_) {}
+    });
+  } catch (_) {}
 })();

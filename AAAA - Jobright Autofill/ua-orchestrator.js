@@ -115,29 +115,92 @@
          just the ATS sites Jobright recognises), or
        • the page is jobright.ai itself.
      Otherwise the load is skipped and the page is left exactly as it was. */
+  /* v17.90: "opened by you" lasts for that SITE in that tab, not for the tab's
+     whole life. Before, clicking the icon once (the only way to reach the
+     Autofill switch) marked the tab for good, so Jobright's panel popped up —
+     and its own pre-fill ran — on every job site you went to next in that tab,
+     with the switch OFF. Now going to another site ends it, and switching OFF
+     ends it in every tab but the one you are looking at. */
   const USER_OPEN_KEY = 'ua_jr_user_open';
-  const _userOpened = new Set();
+  const _userOpened = new Map();            // tabId -> site (host) you opened Jobright on
   const sessionArea = () => (chrome.storage && chrome.storage.session) || null;
-  function markUserOpened(tabId) {
-    if (typeof tabId !== 'number') return;
-    _userOpened.add(tabId);
+  const siteOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, '').toLowerCase(); } catch (_) { return ''; } };
+  function saveUserOpened() {
     const area = sessionArea();
     if (!area) return;
-    try { area.get(USER_OPEN_KEY, (d) => { void chrome.runtime.lastError; const m = (d && d[USER_OPEN_KEY]) || {}; m[tabId] = true; area.set({ [USER_OPEN_KEY]: m }, () => void chrome.runtime.lastError); }); } catch (_) {}
+    const m = {}; for (const [k, v] of _userOpened) m[k] = v;
+    try { area.set({ [USER_OPEN_KEY]: m }, () => void chrome.runtime.lastError); } catch (_) {}
+  }
+  let _userOpenedLoaded = null;
+  function loadUserOpened() {
+    if (_userOpenedLoaded) return _userOpenedLoaded;
+    _userOpenedLoaded = new Promise((res) => {
+      const area = sessionArea();
+      if (!area) return res();
+      try {
+        area.get(USER_OPEN_KEY, (d) => {
+          void chrome.runtime.lastError;
+          const m = (d && d[USER_OPEN_KEY]) || {};
+          // A mark from before v17.90 (true, no site) is dropped: it was the bug.
+          for (const k of Object.keys(m)) if (typeof m[k] === 'string' && m[k] && !_userOpened.has(+k)) _userOpened.set(+k, m[k]);
+          res();
+        });
+      } catch (_) { res(); }
+    });
+    return _userOpenedLoaded;
+  }
+  function markUserOpened(tabId, url) {
+    if (typeof tabId !== 'number') return;
+    const put = (u) => { const site = siteOf(u); if (!site) return; _userOpened.set(tabId, site); saveUserOpened(); };
+    if (url) { put(url); return Promise.resolve(); }
+    return new Promise((res) => { try { chrome.tabs.get(tabId, (t) => { void chrome.runtime.lastError; if (t) put(t.url || t.pendingUrl || ''); res(); }); } catch (_) { res(); } });
+  }
+  function forgetUserOpened(tabId) {
+    if (_userOpened.delete(tabId)) saveUserOpened();
+  }
+  async function userOpenedHere(tabId, url) {
+    await loadUserOpened();
+    const site = _userOpened.get(tabId);
+    return !!site && site === siteOf(url);
   }
   async function jobrightAllowedIn(tabId, url) {
     if (JOBRIGHT_URL_RE.test(url || '')) return true;
-    if (_userOpened.has(tabId)) return true;
+    if (await userOpenedHere(tabId, url)) return true;
     const d = await new Promise((r) => { try { chrome.storage.local.get(['ua_aa', K.ACTIVE, K.TABS, K.OLD_RUNNER, 'ua_runner_tab'], (v) => { void chrome.runtime.lastError; r(v || {}); }); } catch (_) { r({}); } });
     if (d.ua_aa === true) return true;
     if (d[K.ACTIVE] === true && Object.values(d[K.TABS] || {}).includes(tabId)) return true;
     if (d[K.OLD_RUNNER] === true && d.ua_runner_tab === tabId) return true;
-    const area = sessionArea();
-    if (!area) return false;
-    const m = await new Promise((r) => { try { area.get(USER_OPEN_KEY, (v) => { void chrome.runtime.lastError; r((v && v[USER_OPEN_KEY]) || {}); }); } catch (_) { r({}); } });
-    if (m[tabId]) { _userOpened.add(tabId); return true; }
     return false;
   }
+  self.__uaJobrightAllowedIn = jobrightAllowedIn;
+  self.__uaMarkUserOpened = markUserOpened;
+  /* Tell every tab whether Jobright's panel may show there right now, so the
+     switch takes effect at once in tabs already open: OFF hides the panel (and
+     stops Jobright's own pre-fill) wherever you did not open it on that site;
+     ON shows it again. */
+  async function broadcastJobrightVisibility() {
+    try {
+      const tabs = await new Promise((r) => { try { chrome.tabs.query({}, (v) => { void chrome.runtime.lastError; r(v || []); }); } catch (_) { r([]); } });
+      for (const t of tabs) {
+        const url = t.url || t.pendingUrl || '';
+        if (typeof t.id !== 'number' || !/^https?:/i.test(url)) continue;
+        const show = await jobrightAllowedIn(t.id, url);
+        try { chrome.tabs.sendMessage(t.id, { type: 'UA_JR_VISIBILITY', show }, () => void chrome.runtime.lastError); } catch (_) {}
+      }
+    } catch (_) {}
+  }
+  self.__uaBroadcastJobrightVisibility = broadcastJobrightVisibility;
+  async function onSwitchedOff() {
+    // Keep only the tab in front of you (you may have just flipped the switch there).
+    let keep = null;
+    try { const [t] = await new Promise((r) => chrome.tabs.query({ active: true, lastFocusedWindow: true }, (v) => { void chrome.runtime.lastError; r(v || []); })); keep = t && t.id; } catch (_) {}
+    await loadUserOpened();
+    let changed = false;
+    for (const id of [..._userOpened.keys()]) if (id !== keep) { _userOpened.delete(id); changed = true; }
+    if (changed) saveUserOpened();
+    await broadcastJobrightVisibility();
+  }
+  self.__uaOnSwitchedOff = onSwitchedOff;
   try {
     if (chrome.scripting && chrome.scripting.executeScript) {
       const rawExec = chrome.scripting.executeScript.bind(chrome.scripting);
@@ -151,18 +214,19 @@
           if (await jobrightAllowedIn(tabId, url)) return rawExec(inj);
           // A run may not have recorded a brand-new job tab yet: look once more.
           if (_runOn) { await new Promise((r) => setTimeout(r, 1500)); if (await jobrightAllowedIn(tabId, url)) return rawExec(inj); }
-          return [];   // Fully Automated is off and you did not open Jobright here
+          return [];   // autofill is OFF and you did not open Jobright on this site
         })();
         if (done !== undefined) { p.then((r) => done(r), () => done([])); return undefined; }
         return p;
       };
     }
-    // Jobright's icon opens its helper on any page; that counts as you asking for it here.
-    if (chrome.action && chrome.action.onClicked) chrome.action.onClicked.addListener((tab) => markUserOpened(tab && tab.id));
-    if (chrome.tabs && chrome.tabs.onRemoved) chrome.tabs.onRemoved.addListener((tabId) => {
-      _userOpened.delete(tabId);
-      const area = sessionArea();
-      if (area) try { area.get(USER_OPEN_KEY, (d) => { void chrome.runtime.lastError; const m = (d && d[USER_OPEN_KEY]) || {}; if (m[tabId]) { delete m[tabId]; area.set({ [USER_OPEN_KEY]: m }, () => void chrome.runtime.lastError); } }); } catch (_) {}
+    // Jobright's icon opens its helper on any page; that counts as you asking for it on this site.
+    if (chrome.action && chrome.action.onClicked) chrome.action.onClicked.addListener((tab) => markUserOpened(tab && tab.id, tab && tab.url));
+    if (chrome.tabs && chrome.tabs.onRemoved) chrome.tabs.onRemoved.addListener((tabId) => forgetUserOpened(tabId));
+    // Another site in the same tab: Jobright is no longer "opened by you" there.
+    if (chrome.tabs && chrome.tabs.onUpdated) chrome.tabs.onUpdated.addListener((tabId, info) => {
+      if (!info || !info.url) return;
+      loadUserOpened().then(() => { const site = _userOpened.get(tabId); if (site && site !== siteOf(info.url)) forgetUserOpened(tabId); });
     });
   } catch (_) {}
 
@@ -1530,7 +1594,7 @@
      through the puzzle menu. */
   /* Our own items only: removeAll also took SpeedyApply's two (it lives in
      this extension now), and theirs took ours. */
-  const UA_MENU_IDS = ['ua-open-panel', 'ua-open-tab', 'ua-add-page', 'ua-open-jobright', 'ua-add-link', 'ua-open-debugger', 'ua-sa-settings', 'ua-sa-popup'];
+  const UA_MENU_IDS = ['ua-open-panel', 'ua-open-tab', 'ua-add-page', 'ua-open-jobright', 'ua-add-link', 'ua-open-debugger', 'ua-sa-settings', 'ua-sa-popup', 'ua-switch-toggle'];
   function removeOurMenus(done) {
     let left = UA_MENU_IDS.length;
     const one = () => { void chrome.runtime.lastError; if (--left === 0) done(); };
@@ -1540,6 +1604,12 @@
     try {
       removeOurMenus(() => {
         void chrome.runtime.lastError;
+        /* v17.90: the Autofill switch on the toolbar icon's right-click menu, so
+           it can be flipped without opening Jobright's panel on the page. */
+        chrome.storage.local.get('ua_aa', (d) => {
+          void chrome.runtime.lastError;
+          chrome.contextMenus.create({ id: 'ua-switch-toggle', type: 'checkbox', checked: !!(d && d.ua_aa === true), title: 'Autofill on (fills, advances and submits by itself)', contexts: ['action'] }, () => void chrome.runtime.lastError);
+        });
         chrome.contextMenus.create({ id: 'ua-open-panel', title: 'Jobright Queue Manager (side panel)', contexts: ['all'] }, () => void chrome.runtime.lastError);
         chrome.contextMenus.create({ id: 'ua-open-tab', title: 'Jobright Queue Manager (new tab)', contexts: ['all'] }, () => void chrome.runtime.lastError);
         chrome.contextMenus.create({ id: 'ua-add-page', title: 'Add this page to the Jobright queue', contexts: ['page'] }, () => void chrome.runtime.lastError);
@@ -1555,7 +1625,9 @@
   try {
     chrome.contextMenus.onClicked.addListener((info, tab) => {
       try {
-        if (info.menuItemId === 'ua-open-panel') {
+        if (info.menuItemId === 'ua-switch-toggle') {
+          setSwitch(info.checked === true, 'icon menu').catch(() => {});
+        } else if (info.menuItemId === 'ua-open-panel') {
           const wid = tab && tab.windowId;
           if (chrome.sidePanel && chrome.sidePanel.open && wid != null) {
             chrome.sidePanel.open({ windowId: wid }).catch(() => {
@@ -1578,7 +1650,7 @@
           addUrl(info.linkUrl, {});
         } else if (info.menuItemId === 'ua-open-jobright' && tab && typeof tab.id === 'number') {
           // Exactly what Jobright's own toolbar icon does — on any page.
-          markUserOpened(tab.id);
+          markUserOpened(tab.id, tab.url || info.pageUrl);
           try { chrome.tabs.sendMessage(tab.id, { message: 'iconClicked' }, () => void chrome.runtime.lastError); } catch (_) {}
         }
       } catch (_) {}
@@ -1631,8 +1703,8 @@
       const st1 = await switchState();
       const [text, color, title] = st1.running
         ? ['RUN', '#d97706', 'Jobright Autofill — a run is going. Click to open Jobright; the Autofill switch there stops it.']
-        : st1.on ? ['ON', '#059669', 'Jobright Autofill — autofill is ON. Click to open Jobright.']
-          : ['OFF', '#6b7280', 'Jobright Autofill — autofill is OFF: nothing fills or pops up. Click to open Jobright.'];
+        : st1.on ? ['ON', '#059669', 'Jobright Autofill — autofill is ON. Click to open Jobright; right-click for the switch.']
+          : ['OFF', '#6b7280', 'Jobright Autofill — autofill is OFF: nothing fills or pops up. Click to open Jobright on this page; right-click for the switch.'];
       chrome.action.setBadgeText({ text }, () => void chrome.runtime.lastError);
       chrome.action.setBadgeBackgroundColor({ color }, () => void chrome.runtime.lastError);
       try { chrome.action.setBadgeTextColor && chrome.action.setBadgeTextColor({ color: '#ffffff' }, () => void chrome.runtime.lastError); } catch (_) {}
@@ -1645,6 +1717,11 @@
       if (area !== 'local' || !SWITCH_KEYS.some((k) => k in c)) return;
       // Switched OFF from the sidebar or Alt+A: the same as from the toolbar.
       if (c.ua_aa && c.ua_aa.oldValue === true && c.ua_aa.newValue !== true) stopEverything('switch');
+      if (c.ua_aa && (c.ua_aa.oldValue === true) !== (c.ua_aa.newValue === true)) {
+        const on = c.ua_aa.newValue === true;
+        try { chrome.contextMenus.update('ua-switch-toggle', { checked: on }, () => void chrome.runtime.lastError); } catch (_) {}
+        if (on) broadcastJobrightVisibility(); else onSwitchedOff();
+      }
       paintBadge();
     });
   } catch (_) {}
@@ -1664,7 +1741,8 @@
           // Exactly what Jobright's own toolbar icon did before the switch took the icon.
           const tabId = msg.tabId;
           if (typeof tabId !== 'number') return sendResponse({ ok: false });
-          markUserOpened(tabId);
+          await markUserOpened(tabId);
+          try { chrome.tabs.sendMessage(tabId, { type: 'UA_JR_VISIBILITY', show: true }, () => void chrome.runtime.lastError); } catch (_) {}
           try { chrome.tabs.sendMessage(tabId, { message: 'iconClicked' }, () => void chrome.runtime.lastError); } catch (_) {}
           return sendResponse({ ok: true });
         }

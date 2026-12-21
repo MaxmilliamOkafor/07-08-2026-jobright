@@ -1,0 +1,25 @@
+<!doctype html><html><head><title>Solutions Architect | Acme | LinkedIn</title>
+<script>
+  // ?jg=1: Job Genie's LinkedIn Easy Apply driver is on in this tab (the mark it sets).
+  if (/[?&]jg=1/.test(location.search)) document.documentElement.setAttribute('data-jg-linkedin', 'on');
+  window.__acts = [];
+</script></head>
+<body>
+<main class="jobs-details"><h1>Solutions Architect</h1><p>Acme · Dublin, County Dublin, Ireland</p>
+<button class="jobs-apply-button" id="ea" aria-label="Easy Apply to Solutions Architect at Acme">Easy Apply</button>
+<div class="jobs-description">We are hiring a Solutions Architect. Apply now with your resume.</div></main>
+<div class="jobs-easy-apply-modal artdeco-modal" role="dialog" id="modal">
+  <h2>Apply to Acme</h2>
+  <h3 class="t-16 t-bold">Resume</h3>
+  <label for="resume">Upload resume</label><input type="file" id="resume" name="resume" accept=".pdf,.doc,.docx">
+  <label for="fn">First name</label><input id="fn" name="firstName" type="text">
+  <label for="ph">Mobile phone number</label><input id="ph" name="phone" type="text">
+  <button id="next" aria-label="Continue to next step" data-easy-apply-next-button>Next</button>
+  <button id="submit" aria-label="Submit application">Submit application</button>
+</div>
+<script>
+  document.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) window.__acts.push('click:' + b.id); }, true);
+  document.addEventListener('input', (e) => window.__acts.push('fill:' + e.target.id), true);
+  document.addEventListener('change', (e) => window.__acts.push('change:' + e.target.id), true);
+</script>
+</body></html>

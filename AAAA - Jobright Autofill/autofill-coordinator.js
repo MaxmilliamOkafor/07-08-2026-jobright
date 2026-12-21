@@ -107,7 +107,7 @@
       return r;
     };
   })();
-  const FOREIGN_UI = '[id^="ua-"],[id^="optimhire"],plasmo-csui,[class*="lazyapply"],[id*="lazyapply"],[id^="jg-"],[id*="job-genie" i],[class*="job-genie" i],[id^="afc-"],#autoFillTemplate';
+  const FOREIGN_UI = '[id^="ua-"],[id^="optimhire"],plasmo-csui,[class*="lazyapply"],[id*="lazyapply"],[id^="jg-"],[id*="job-genie" i],[class*="job-genie" i],[id^="afc-"],#autoFillTemplate,[id^="jobalchemy"]';
   function isOwn(el) {
     let n = el, i = 0;
     while (n && i++ < 80) {
