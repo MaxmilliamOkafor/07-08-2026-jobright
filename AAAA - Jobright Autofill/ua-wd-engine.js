@@ -2490,12 +2490,22 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
           await sleep(300);
         }
         ctx.log(`Uploading CV: ${cv.name}`);
-        if (!await uploadFile(cvInput, cv)) ctx.flag("Resume/CV", "Upload didn't confirm");
+        // [ua] v17.91 (21 Dec 2026, Max: "it shouldn't ask me, just resume
+        // always"): a slow upload no longer pauses the run. One more look,
+        // one more try only when no file shows at all, then on: Workday's own
+        // check on Next says whether the CV is really missing.
+        let up = await uploadFile(cvInput, cv);
+        if (!up) {
+          ctx.log("CV upload not confirmed yet, looking again", "warn");
+          await sleep(1500);
+          up = uploadedFileNames(root2).length > 0 || uploadedFileNames().length > 0 || await uploadFile(cvInput, cv);
+        }
+        if (!up) ctx.log("CV upload still not shown, going on: Workday's check on Next decides", "warn");
         await waitStable(400, 1e4);
       }
       handled.add(containerOf(cvInput));
     } else if (!cv && cvInput && !uploadedFileNames().length) {
-      ctx.flag("Resume/CV", "No CV available — attach one in the side panel or set a master CV");
+      ctx.log("No CV to upload here (side panel / master CV empty), going on: Workday's check on Next decides", "warn");
     }
     if (cl) {
       const target = clInput ?? (cvInput?.multiple ? cvInput : null);
@@ -2805,7 +2815,8 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
   }
   var LABELS2 = {
     running: "Filling…",
-    paused: "Needs you",
+    paused: "Moved on",
+    retrying: "Trying again by itself…",
     review: "Ready to submit",
     done: "Submitted",
     error: "Error",
@@ -2827,7 +2838,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       document.body.appendChild(host);
     }
     if (!root) return;
-    const color = { running: "#5bc08b", paused: "#e0a86a", review: "#c79a6a", done: "#5bc08b", error: "#e06a6a", idle: "#8892a8", filled: "#5bc08b" }[run.status];
+    const color = { running: "#5bc08b", retrying: "#5bc08b", paused: "#e0a86a", review: "#c79a6a", done: "#5bc08b", error: "#e06a6a", idle: "#8892a8", filled: "#5bc08b" }[run.status];
     const last = run.log[run.log.length - 1]?.msg ?? "";
     root.innerHTML = `
     <style>
@@ -2845,11 +2856,11 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       <div class="msg"></div>
       <div class="row">
         ${run.status === "paused" || run.status === "error" ? '<button class="primary" data-a="resume">Resume</button>' : ""}
-        ${run.status === "running" ? '<button data-a="stop">Stop</button>' : ""}
+        ${run.status === "running" || run.status === "retrying" ? '<button data-a="stop">Stop</button>' : ""}
       </div>
     </div>`;
     const msg = root.querySelector(".msg");
-    msg.textContent = run.pauseReason || last;
+    msg.textContent = (run.pauseReason || last || "").replace(/,?\s*then click Resume\.?/gi, ".").replace(/\.\./g, ".");
     root.querySelectorAll("button[data-a]").forEach(
       (b) => b.addEventListener("click", () => {
         const a = b.dataset.a;
@@ -3002,7 +3013,19 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     const flags = requiredFlagsHere(ctx);
     if (hooks.advance && !hooks.advance() && !flags.length) return pageFilled(ctx);
     if (flags.length) {
-      throw new NeedsHuman(`Answer ${flags.length} field(s) on this page, then click Resume: ${flags.map((f) => f.label).join(", ").slice(0, 300)}`);
+      const ask = `Answer ${flags.length} field(s) on this page, then click Resume: ${flags.map((f) => f.label).join(", ").slice(0, 300)}`;
+      // [ua] v17.91: never stop before trying Next. Workday refuses the page
+      // when a field it needs is empty, and the run stops only then. The last
+      // step (Submit) still stops first: nothing is sent with fields open.
+      const b0 = nextButton();
+      if (b0 && isSubmitButton(b0)) throw new NeedsHuman(ask);
+      ctx.log(`Going on past ${flags.length} open field(s): ${flags.map((f) => f.label).join(", ").slice(0, 200)}`, "warn");
+      try {
+        return await clickNext(ctx);
+      } catch (e) {
+        if (e instanceof NeedsHuman) throw new NeedsHuman(`${e.message} (open: ${flags.map((f) => f.label).join(", ").slice(0, 200)})`);
+        throw e;
+      }
     }
     return clickNext(ctx);
   }
@@ -3160,6 +3183,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
           run.attempts = 0;
           resetHandled();
           run.flags = run.flags.filter((f) => f.page !== page);
+          run.autoTries = 0;
           ctx.log(`Page: ${page}${activeStepName() ? ` (${activeStepName()})` : ""}`);
           hooks.onPage?.(run);
         }
@@ -3174,11 +3198,27 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
         run.status = "idle";
         run.pauseReason = void 0;
         ctx.log("Stopped");
-      } else if (err instanceof NeedsHuman) {
-        run.status = "paused";
+      } else if (err instanceof NeedsHuman && (run.autoTries || 0) < AUTO_TRIES.length) {
+        // [ua] v17.91 (21 Dec 2026, Max: "in general i dont need 'Workday
+        // autopilot · Needs you', just resume without needing my manual
+        // effort"): no stop waits for a Resume click. The run tries again by
+        // itself after a short wait (a slow upload, a late field, a CAPTCHA
+        // or email link that clears), a few times on each page.
+        const wait = AUTO_TRIES[run.autoTries || 0];
+        run.autoTries = (run.autoTries || 0) + 1;
+        run.status = "retrying";
         run.pauseReason = err.reason;
-        ctx.log(`Paused: ${err.reason}`, "warn");
-        notify("Workday autopilot needs you", err.reason);
+        ctx.log(`Trying again by itself in ${Math.round(wait / 1e3)} s (${run.autoTries}/${AUTO_TRIES.length}): ${err.reason}`, "warn");
+        await saveRun(run);
+        broadcast(run);
+        scheduleAutoRetry(wait);
+        return;
+      } else if (err instanceof NeedsHuman) {
+        // Every retry on this page used: the job ends here and the queue moves
+        // on. Nothing waits for you.
+        run.status = "paused";
+        run.pauseReason = `Gave up after ${AUTO_TRIES.length} tries by itself: ${err.reason}`;
+        ctx.log(`Gave up on this job, moving on: ${err.reason}`, "warn");
       } else {
         run.status = "error";
         run.pauseReason = err.message;
@@ -3190,6 +3230,16 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     } finally {
       active = false;
     }
+  }
+  var AUTO_TRIES = [5e3, 1e4, 2e4, 3e4, 45e3, 6e4];
+  var autoRetryTimer;
+  function scheduleAutoRetry(wait) {
+    if (autoRetryTimer) clearTimeout(autoRetryTimer);
+    autoRetryTimer = setTimeout(async () => {
+      autoRetryTimer = void 0;
+      const run = await getRun(tenantHost());
+      if (run && run.status === "retrying" && !active) void resumeRun(true);
+    }, wait);
   }
   async function holdForReview(ctx, btn) {
     if (btn) highlightSubmit(btn);
@@ -3274,9 +3324,10 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     void loop(run);
     return run;
   }
-  async function resumeRun() {
+  async function resumeRun(auto = false) {
     const host2 = tenantHost();
     const run = await getRun(host2) ?? newRun(host2, null);
+    if (!auto) run.autoTries = 0;
     for (const f of run.flags) {
       const c = qa('[data-automation-id^="formField-"]').find((x) => isVisible(x) && labelOf(x) === f.label);
       const v = c ? readValue(c) : "";
@@ -3300,6 +3351,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
   }
   async function stopRun() {
     setAbort(true);
+    if (autoRetryTimer) { clearTimeout(autoRetryTimer); autoRetryTimer = void 0; }
     const run = await getRun(tenantHost());
     if (run && !active) {
       run.status = "idle";
@@ -3312,6 +3364,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     if (!run) return;
     renderOverlay(run);
     if (run.status === "review") watchForSubmission();
+    if (run.status === "retrying") scheduleAutoRetry(Date.now() - run.updatedAt < 30 * 6e4 ? 3e3 : 0);
     if (run.status === "running" && Date.now() - run.updatedAt < 30 * 6e4) {
       await waitStable(800);
       void loop(run);

@@ -130,6 +130,8 @@ node tests/v1789.test.js "$EXT" || fails=$((fails + 1))
 
 step "v17.90: Jobright's panel obeys the Autofill switch"
 node tests/v1790.test.js "$EXT" || fails=$((fails + 1))
+step "v17.91: Workday autopilot never waits for you (retries by itself, then moves on)"
+node tests/v1791.test.js "$EXT" || fails=$((fails + 1))
 
 step "Queue engine (service worker)"
 node tests/orchestrator.test.js "$EXT/ua-orchestrator.js" || fails=$((fails + 1))

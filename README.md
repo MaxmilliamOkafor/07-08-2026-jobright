@@ -5702,6 +5702,17 @@ On 1.28.0, these pass:
 - the leave-page test, 11/11;
 - the DOM units, 26/26, 4/4, 2/2 and 14/14.
 
+## v17.91 — Workday autopilot never waits for you (21 Dec 2026)
+
+Max: "in general i dont need 'Workday autopilot · Needs you' just resume without needing my manual effort".
+
+- No stop waits for a Resume click any more. Every stop (a CV upload that did not show, open fields, Next not moving, a CAPTCHA or email link, a sign-in refusal) becomes "Trying again by itself…": the run starts again on its own after 5, 10, 20, 30, 45 and 60 s, six times on each page. A page reload during a wait picks the retry up; Stop cancels it.
+- When all six fail, the job ends ("Moved on") and the queue goes to the next one. The "Needs you" box and its notification are gone.
+- CV step: a slow upload gets one more look and one more try, and is never flagged "Resume/CV". Workday's own check on Next decides whether a CV is really missing.
+- Open fields: Next is pressed first, and the run stops only if Workday refuses. On the Submit step nothing is sent with fields open (it retries, then moves on).
+- CAPTCHAs are never solved or bypassed: the retry only notices when one has cleared.
+- Test tests/v1791.test.js 16/16 (old build 0/16); full suite passed.
+
 ## v17.90 — Jobright 1.29.0; the panel obeys the switch; side by side with Job Genie, LazyApply and JobAlchemy (21 Dec 2026)
 
 Rebased onto Jobright 1.29.0 (new `mcp-content-bridge.da2752d5.js`, Jobright's AI-agent bridge; it only acts once Jobright's own cloud agent activates it on a tab).
