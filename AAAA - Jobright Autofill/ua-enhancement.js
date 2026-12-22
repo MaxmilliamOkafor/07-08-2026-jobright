@@ -1123,6 +1123,42 @@
     Object.values(node).forEach(collectEntries);
   }
 
+  /* v17.92 — never kept, whatever page it was typed on: card and bank numbers,
+     identity numbers, passwords and one-time codes. By the question, and by the
+     value itself for a box whose label does not say what it is. */
+  const SECRET_Q_RE = /\bssn\b|social.?(security|insurance)|national insurance|\bpps\b|\bsin (number|no)\b|tax.?(payer)?.?(id|file|number)|pass(word|code|phrase)|\bpin\b|\b(credit|debit|bank|payment|gift)?\s?card.{0,8}(number|no\b|holder)|name on (the )?card|credit.?card|debit.?card|\bcv[vcn]2?\b|security code|card.{0,12}expir|expir.{0,12}card|\bmm ?\/? ?yy\b|routing|sort.?code|\biban\b|\bbic\b|swift.?(code|bic)|account.?(number|no\b)|passport.?(number|no\b)|licen[cs]e.?(number|no\b)|\bid (card )?number|one.?time|\botp\b|verification.?code/i;
+  function isSecretAnswer(question, answer) {
+    if (SECRET_Q_RE.test(String(question || ''))) return true;
+    const v = String(answer || '').trim();
+    if (/^\d{3}-\d{2}-\d{4}$/.test(v) || /^[a-z]{2}\d{2}[ ]?[a-z0-9]{4}[a-z0-9 ]{7,30}$/i.test(v)) return true;
+    if (!/^\d[\d -]{11,22}\d$/.test(v)) return false;
+    const d = v.replace(/\D/g, '');
+    if (d.length < 13 || d.length > 19) return false;
+    let sum = 0;
+    for (let i = 0; i < d.length; i++) { let n = +d[d.length - 1 - i]; if (i % 2) { n *= 2; if (n > 9) n -= 9; } sum += n; }
+    return sum % 10 === 0;
+  }
+  // Answers are learned from job applications (and this extension's own runs), not from every site.
+  function learningAllowed() {
+    try { if (isJobright() || (window.__uaIsEligiblePage && window.__uaIsEligiblePage())) return true; } catch (_) {}
+    try { return document.documentElement.getAttribute('data-ua-auto') === '1'; } catch (_) { return false; }
+  }
+  // Secrets an earlier version learned are removed from what is saved.
+  async function forgetSecretAnswers() {
+    try {
+      const bank = (await st.get(SK.ANS)) || {}, keys = Object.keys(bank).filter((k) => isSecretAnswer(k, bank[k]));
+      if (keys.length) {
+        for (const k of keys) { delete bank[k]; delete _answerBank[k]; }
+        await st.set(SK.ANS, bank);
+      }
+      const saved = (await st.get('ua_saved_responses')) || [];
+      const keep = Array.isArray(saved) ? saved.filter((r) => !r || r.seeded || !isSecretAnswer((r.keywords || []).join(' '), r.response)) : saved;
+      if (keep.length !== saved.length) await st.set('ua_saved_responses', keep);
+      if (keys.length || keep.length !== saved.length) LOG(`Removed ${keys.length + saved.length - keep.length} saved private value(s) (card, bank, ID or one-time code)`);
+    } catch (_) {}
+  }
+  if (window.self === window.top) setTimeout(() => { forgetSecretAnswers(); }, 0);
+
   function normalizeKey(s) { return (s || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim(); }
 
   async function learnAnswer(label, value) {
@@ -1226,6 +1262,17 @@
       school: str(x.organization), degree: str(x.accreditation), gpa: str(x.gpa),
       start_date: str(x.dates && x.dates.start_date), end_date: str(x.dates && x.dates.completion_date),
     })).filter((x) => x.school);
+    // v17.92 — your skills, in whichever shape Jobright keeps them: experience questions are answered from these.
+    {
+      const flat = [], walk = (v, d) => {
+        if (v == null || d > 4) return;
+        if (typeof v === 'string') { for (const s of v.split(/[,;\n]/)) if (s.trim() && s.trim().length < 60) flat.push(s.trim()); }
+        else if (Array.isArray(v)) v.forEach((x) => walk(x, d + 1));
+        else if (typeof v === 'object') { if (typeof (v.name || v.skill) === 'string') walk(v.name || v.skill, d + 1); else Object.values(v).forEach((x) => walk(x, d + 1)); }
+      };
+      walk(e.skills, 0);
+      if (flat.length) out.skills = [...new Set(flat)].slice(0, 150).join(', ');
+    }
     if (edu.length) { out.education = edu; out.school = edu[0].school; out.degree = out.degree || edu[0].degree; }
     for (const k of Object.keys(out)) if (out[k] === '') delete out[k];
     return out;
@@ -1879,7 +1926,7 @@
     if (/security.?clearance/.test(l)) return p.security_clearance || 'None';
     if (/date.?of.?birth|dob|birth.?date/.test(l)) return p.dob || '';
     if (/social.?security|ssn/.test(l)) return ''; // Never auto-fill SSN
-    if (/driver.?licen/.test(l)) return p.drivers_license || 'Yes';
+    if (/driver.?licen/.test(l)) return p.drivers_license || '';
     if (/shift|work.?schedule|flexible.?hours/.test(l)) return 'Yes';
     if (/overtime/.test(l)) return 'Yes';
     if (/clearance.?level/.test(l)) return p.clearance_level || '';
@@ -2100,6 +2147,14 @@
       const id = guessValue(label, p);
       if (id) return refineAnswerForControl(id, label, p, el);
     }
+    // v17.92 — "Do you have a PhD / a CISSP / speak Japanese?": your own answer, else your profile, else left for you.
+    if (looksLikeYesNoQuestion(questionText)) {
+      const fc = factClaim(questionText);
+      if (fc) {
+        const mine = isManualAnswer(label, el) ? getLearnedAnswer(label, el, true) : '';
+        return mine || fc !== 'ask' ? refineAnswerForControl(mine || (fc === 'yes' ? 'Yes' : 'No'), label, p, el) : '';
+      }
+    }
     const fromSaved = safeKnockoutAnswer(findSavedResponseMatch(questionText), questionText);
     /* An exact learned answer is final only when YOU gave it. Answers recorded
        before v17.4 include the automation's own fills (see _userTouched), so
@@ -2171,7 +2226,7 @@
      outrank the real value, so these seeds are not consulted at all; the profile
      (and its defaults) answer these questions. "visa status" is here too: it is
      a knockout, and the knockout decider answers it. */
-  const SEED_PROFILE_OWNED_RE = /^(current location|desired salary|expected salary|salary expectation|minimum salary|current salary|hourly rate|notice period|days notice required|highest degree|education level|field study|major|gpa|professional certifications|visa status|compensation requirement|cover letter|why interested role|why want work here|tell about yourself|what makes unique candidate|anything else share)$/;
+  const SEED_PROFILE_OWNED_RE = /^(current location|desired salary|expected salary|salary expectation|minimum salary|current salary|hourly rate|notice period|days notice required|highest degree|education level|field study|major|gpa|professional certifications|visa status|compensation requirement|cover letter|why interested role|why want work here|tell about yourself|what makes unique candidate|anything else share|(?!relevant |years |total ).*\bexperience|proficient .*|language proficiency|technical proficiency|skill level|driver license valid|citizen permanent resident|completed degree|graduated college|high school diploma|text messages sms|consent receive communications)$/;
   /* v17.85 — prose the PROFILE writes. The seeded cover letter ("I am excited to
      apply for this role… meaningful impact from day one") matched "Cover Letter"
      word for word, so it beat the letter built from your profile (v17.77) on
@@ -2294,7 +2349,7 @@
     question = (question || '').replace(/\s+/g, ' ').trim();
     answer = (answer || '').trim();
     if (!question || question.length < 3 || !answer || answer.length > 300) return;
-    if (/ssn|social.?security|password|credit.?card|cvv|routing|iban|passport.?number/i.test(question)) return;
+    if (isSecretAnswer(question, answer) || !learningAllowed()) return;
     // Already known with the same answer (change + focusout both fire for one edit) — skip.
     if (_answerBank[normalizeKey(question)] === answer && _manualKeys[normalizeKey(question)]) return;
     learnAnswer(question, answer);
@@ -2449,7 +2504,7 @@
   const AUTH_STRONG_RE = /\b(sponsor\w*|visa|visas|work[\s-]?permit|working[\s-]?permit|immigration|h-?1b|tier[\s-]?2|skilled[\s-]?worker|green[\s-]?card|employment pass|right to work|work(ing)? rights?|work authoris\w+|work authoriz\w+|settled status|pre-?settled|citizenship|permanent residen\w*|residency|residence permit)\b/i;
   /* Weaker words — "allowed", "permitted", "legally" — that only mean right to
      work when the sentence is about working somewhere. */
-  const ELIGIBILITY_WORD_RE = /\b(authoris\w+|authoriz\w+|eligib\w+|allowed|permitted|entitled|permission|lawful\w*|legally|legal right|able to work|can (you|i) work|freedom to work|unrestricted|proof of (your )?right)\b/i;
+  const ELIGIBILITY_WORD_RE = /\b(authoris\w+|authoriz\w+|eligib\w+|allowed|permitted|entitl(?:ed|ing)|permission|lawful\w*|legally|legal right|able to work|can (you|i) work|freedom to work|unrestricted|proof of (your )?right)\b/i;
   // The verbs that turn a sponsorship mention into a request for the employer's help.
   const SPONSORSHIP_NEED_RE = /\b(requir\w*|need\w*|seek\w*|request\w*|obtain\w*|appl(y|ying) for|depend\w*|reliant|rely|assistance|support)\b/i;
   // …unless it is negated: "without requiring sponsorship", "does not require
@@ -2643,7 +2698,249 @@
     return null;
   }
 
+  /* ── v17.92 claims begin ── */
+  /* A Yes that states a FACT about you — a degree, a certificate, a licence, a
+     clearance, a citizenship, a language, experience with a named tool — is
+     given only when your profile shows it. The decider used to end in "Yes to
+     anything it does not recognise", which put down registered nurse, CISSP,
+     PhD and "U.S. person" (a legal declaration) for a data engineer.
+       'yes' / 'no'  your profile (or an answer you gave) settles it
+       'ask'         a claim nothing in your profile settles: left for you
+       null          not a claim about a fact; the other rules decide
+     An answer you gave once counts for every wording of the same claim. */
+  const CLAIM_SKIP_RE = /\b(how many|how much|how long|which|what|when|where|describe|explain|list|specify|elaborate|scale of|willing|happy to|prepared to|open to|interested in|consent|pursuing|enrolled|studying)\b/;
+  const CLAIM_STOP_RE = /^(a|an|the|and|or|any|all|of|in|on|at|as|to|for|from|with|by|you|your|yours|do|does|did|are|is|am|was|were|have|has|had|be|been|being|hold|holding|possess|currently|current|valid|active|relevant|related|field|similar|equivalent|strong|solid|proven|prior|previous|some|using|use|used|work|working|worked|experience|experienced|expertise|familiar|familiarity|proficient|proficiency|knowledge|knowledgeable|skilled|skills?|hands|professional|professionally|level|good|deep|extensive|this|that|these|those|other|such|please|confirm|yes|no|ever|both|environments?|tools?|technolog(y|ies)|it|its|their|our|we|if|not|can|would|will|year|years|than|more|least|minimum|required?|also|own|role|position|job|certified|certifications?|certificates?|certify|licen[cs]ed?|licen[cs]es?|registered|chartered|accredited|qualified)$/;
+  const CLAIM_SOFT_RE = /\b((communication|interpersonal|organi[sz]ation(al)?|time.?management|problem.?solving|analytical|people|teamwork|writing|written|verbal|presentation) skills?|team.?player|teamwork|attention to detail|detail.?oriented|self.?(motivated|starter)|multi.?task\w*|fast.?paced|work(ing)? (independently|under pressure|to deadlines|in a team|as part of a team|with (cross.?functional )?teams)|(microsoft|ms) office|office 365|microsoft 365|google (workspace|suite|docs)|(microsoft|ms) (word|outlook|teams|powerpoint|excel))\b/;
+  const CLAIM_TECH = [
+    ['python'], ['java'], ['javascript', 'js'], ['typescript'], ['react', 'react.js', 'reactjs'], ['angular'], ['vue', 'vue.js'], ['node', 'node.js', 'nodejs'],
+    ['aws', 'amazon web services', 'redshift', 'ec2'], ['azure'], ['gcp', 'google cloud', 'bigquery'], ['docker'], ['kubernetes', 'k8s'], ['terraform'], ['ansible'], ['jenkins'],
+    ['linux', 'ubuntu', 'debian', 'red hat', 'rhel', 'centos'], ['bash', 'shell scripting'], ['powershell'], ['sql', 'mysql', 'postgresql', 'postgres', 't-sql', 'pl/sql'], ['mongodb'], ['nosql', 'mongodb', 'cassandra', 'dynamodb'],
+    ['snowflake'], ['databricks'], ['spark', 'pyspark'], ['hadoop'], ['kafka'], ['airflow'], ['dbt'], ['tableau'], ['power bi', 'powerbi'], ['looker'], ['excel'], ['sap'], ['salesforce'], ['servicenow'],
+    ['c++'], ['c#'], ['.net'], ['golang'], ['rust'], ['ruby'], ['php'], ['scala'], ['kotlin'], ['cobol'], ['matlab'], ['fortran'], ['abap'], ['redis'], ['elasticsearch'], ['graphql'], ['django'], ['flask'],
+    ['git', 'github', 'gitlab'], ['jira'], ['selenium'], ['cypress'], ['figma'], ['photoshop'], ['autocad'], ['solidworks'], ['hubspot'], ['netsuite'], ['quickbooks'], ['vmware'], ['splunk'], ['grafana'], ['prometheus'], ['datadog'],
+    ['pytorch'], ['tensorflow'], ['machine learning', 'ml'], ['etl', 'elt'], ['ci/cd', 'ci cd'], ['scrum'], ['agile', 'scrum', 'kanban'],
+  ];
+  const CLAIM_LANGS = ['german', 'french', 'spanish', 'italian', 'portuguese', 'dutch', 'flemish', 'polish', 'swedish', 'danish', 'norwegian', 'finnish', 'japanese', 'mandarin', 'cantonese', 'chinese', 'korean', 'arabic', 'hindi', 'urdu', 'russian', 'ukrainian', 'turkish', 'hebrew', 'greek', 'czech', 'romanian', 'hungarian', 'vietnamese', 'thai'];
+  const CLAIM_CERTS_RE = /\b(cissp|cism|cisa|pmp|prince2|cpa|cfa|acca|cima|ccna|ccnp|ckad?|six sigma|itil|csm|comptia|oscp|ceh|shrm|phr|togaf)\b/g;
+  const CLAIM_CERT_RE = /\b(certified|certifications?|certificates?|licen[cs]ed|licensure|chartered|registered (nurse|\w+ (engineer|professional|accountant))|admitted to the bar|bar admission|(professional|nursing|medical|teaching|law|real estate|insurance|trade) licen[cs]e|(are you|as) an? (qualified |practi[cs]ing )?(nurse|attorney|lawyer|solicitor|barrister|physician|doctor|pharmacist|dentist|electrician|plumber))\b/;
+  const CLAIM_DEMONYMS = { american: 'united states', british: 'united kingdom', irish: 'ireland', german: 'germany', french: 'france', spanish: 'spain', dutch: 'netherlands', polish: 'poland', portuguese: 'portugal', italian: 'italy', belgian: 'belgium', swedish: 'sweden', swiss: 'switzerland', canadian: 'canada', australian: 'australia', indian: 'india', singaporean: 'singapore', mexican: 'mexico', brazilian: 'brazil', emirati: 'united arab emirates', israeli: 'israel', japanese: 'japan' };
+  const CLAIM_STEM_RE = /\b(computer|computing|software|informati\w*|data|engineering|mathematic\w*|maths?|statistic\w*|physics|technology|analytics|artificial intelligence)\b/;
+
+  function claimHas(text, term) {
+    const esc = String(term).replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&');
+    return new RegExp('(^|[^a-z0-9+#])' + esc + '(?![a-z0-9+#])').test(text);
+  }
+  function claimText(v) {
+    if (v == null) return '';
+    if (Array.isArray(v)) return v.map(claimText).filter(Boolean).join(' | ');
+    if (typeof v === 'object') return Object.values(v).map(claimText).filter(Boolean).join(' ');
+    return String(v);
+  }
+  function claimCountry(text) {
+    const t = String(text || '').toLowerCase();
+    for (const [k, al] of Object.entries(LOC_COUNTRY_ALIASES)) if (al.some((a) => (a === 'us' ? /\b(u\.s\.|the us|us (citizen|national))\b|^us$/.test(t) || /\bu\.s\./.test(t) : claimHas(t, a)))) return k;
+    for (const [d, k] of Object.entries(CLAIM_DEMONYMS)) if (claimHas(t, d)) return k;
+    return '';
+  }
+  function claimDegreeRank(text) {
+    const t = String(text || '').toLowerCase();
+    const r = [];
+    if (/\b(ph\.? ?d\.?|doctorate|doctoral|dphil)(?![a-z])/.test(t)) r.push(5);
+    if (/\b(master(?:'|’| )?s|master of|msc|m\.sc|mba|meng|m\.eng|postgraduate|post-graduate)(?![a-z])/.test(t)) r.push(4);
+    if (/\b(bachelor\w*|bsc|b\.sc|beng|b\.eng|undergraduate|(university|college|honou?rs) degree)(?![a-z])/.test(t)) r.push(3);
+    if (/\bassociate(?:'|’)?s? degree\b/.test(t)) r.push(2);
+    if (/\b(high school (diploma|degree|graduate)|ged|secondary school|leaving cert\w*)\b/.test(t)) r.push(1);
+    return r;
+  }
+
+  // …and as written on a profile, where "BSc", "MA" or a bare "Master" is enough.
+  function ownDegreeRank(text) {
+    const r = Math.max(0, ...claimDegreeRank(text));
+    if (r) return r;
+    const t = String(text || '').toLowerCase();
+    return /\b(masters?|m\.?a|m\.?s)\b/.test(t) ? 4 : /\b(b\.?a|b\.?s|degree)\b/.test(t) ? 3 : 0;
+  }
+
+  // Which claim a question makes: { topic, settle(profile) } or null.
+  function claimOfQuestion(question) {
+    const q = String(question || '').toLowerCase().replace(/[’‘]/g, "'").replace(/\bto the best of your knowledge\b/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!q) return null;
+
+    // Citizenship and "U.S. person". Not when the right to work would do as well.
+    if (/\bu\.? ?s\.? person\b|\bunited states person\b/.test(q)) {
+      return { topic: 'us-person', settle: (p) => (claimNations(p).includes('united states') ? 'yes' : 'ask') };
+    }
+    if (/\b(citizens?|citizenship|nationals?|nationality)\b/.test(q) && !/\b(authori[sz]\w*|eligib\w*|right to work|work permit|visa|sponsor\w*|legally)\b/.test(q) && !CLAIM_SKIP_RE.test(q)) {
+      const eu = /\b(eu|e\.u\.|eea|european union|european)\b/.test(q);
+      const country = claimCountry(q);
+      if (country || eu) {
+        return { topic: 'citizen:' + (country || 'eu'), settle: (p) => {
+          const mine = claimNations(p);
+          if (country && mine.includes(country)) return 'yes';
+          if (eu) {
+            if (mine.some((c) => LOC_EU.includes(c))) return 'yes';
+            // Your saved visa status is "EU citizen": Yes, unless your profile names another nationality.
+            return mine.length ? 'ask' : 'yes';
+          }
+          if (!mine.length || /\bpermanent residen/.test(q)) return 'ask';
+          return 'no';
+        } };
+      }
+    }
+    if (/\b(security clearance|ts[\/ ]?sci|top secret|secret clearance|(active|current|hold|have)\b[^?]{0,30}\bclearance)\b/.test(q) && !/\b(customs|medical) clearance\b/.test(q)) {
+      if (/\b(willing|undergo|submit to)\b/.test(q) && !/\b(hold|active|have an?)\b/.test(q)) return null;
+      const able = /\b(able|eligible|ability|eligibility)\b[^?]{0,30}\b(obtain|get|hold|for)\b/.test(q);
+      const lvl = (/ts[\/ ]?sci/.test(q) && 'ts/sci') || (/top secret/.test(q) && 'top secret') || (/\bsecret\b/.test(q) && 'secret') || '';
+      return { topic: (able ? 'clearance-eligible:' : 'clearance:') + lvl, settle: (p) => {
+        const c = String(p.security_clearance || p.clearance_level || '').toLowerCase().trim();
+        const has = c && !/^(no|none|n\/a)\b/.test(c);
+        if (has && (able || !lvl || c.includes(lvl) || /ts\/sci/.test(c) || (lvl === 'secret' && /top secret/.test(c)))) return 'yes';
+        return able || has ? 'ask' : 'no';
+      } };
+    }
+    if (CLAIM_SKIP_RE.test(q)) return null;
+
+    // Things your profile simply shows.
+    if (/\bare you (currently |presently )(employed|working)\s*(\?|\*|$)/.test(q)) return { topic: 'employed', settle: (p) => (profileRoles(p).some((r) => r.current) ? 'yes' : 'ask') };
+    if (/\bdo you have an? (active )?(linkedin|github)( profile| account)?\s*(\?|\*|$)/.test(q)) return { topic: /linkedin/.test(q) ? 'linkedin' : 'github', settle: (p) => (String((/linkedin/.test(q) ? p.linkedin : p.github) || '').trim() ? 'yes' : 'ask') };
+    {
+      const at = /^\W*(?:are|do) you (?:currently )?(?:located|based|living|live|residing|reside) (?:in|within) (?:the )?([a-z .'-]{2,40}?)(?: area)?\s*(\?|\*|$)/.exec(q);
+      if (at) return { topic: 'lives:' + at[1].trim(), settle: (p) => (String(p.city || '').trim() && claimHas(at[1], String(p.city).toLowerCase().trim()) ? 'yes' : 'ask') };
+    }
+
+    if (/\bdriv\w*(?:'s?)?\b[^?]{0,20}\blicen[cs]e|\blicen[cs]e\b[^?]{0,20}\bto drive\b/.test(q)) {
+      return { topic: 'driving-licence', settle: (p) => {
+        const d = String(p.drivers_license || '').toLowerCase().trim();
+        return !d ? 'ask' : /^(no|none|false)\b/.test(d) ? 'no' : 'yes';
+      } };
+    }
+
+    // Degrees.
+    const ranks = claimDegreeRank(q);
+    const plainDegree = /\b(a|an|any|completed (a|your)|have your) degree\b/.test(q) && !/\bdegree of\b/.test(q);
+    if (ranks.length || plainDegree) {
+      const need = ranks.length ? Math.min(...ranks) : 3;
+      const mba = /\bmba\b/.test(q);
+      const fm = /\b(?:degree|ph\.? ?d\.?|doctorate|master's|bachelor's|msc|bsc)\s+in\s+([^?;.()]+)/.exec(q);
+      const field = fm ? fm[1].split(/\s+or\s+(?:an?\s+)?(?:related|similar|equivalent|relevant)\b/)[0].trim() : '';
+      const loose = /\b(related|similar|equivalent|relevant)\b/.test(q);
+      return { topic: 'degree:' + need + (mba ? ':mba' : '') + (field ? ':' + field.replace(/[^a-z0-9]+/g, ' ').trim() : ''), settle: (p) => {
+        const list = (Array.isArray(p.education) ? p.education : []).map((e) => e && ({ t: claimText([e.degree, e.accreditation]), f: claimText([e.field, e.major, e.degree]) })).filter(Boolean);
+        const flat = claimText([p.degree, p.highest_degree, p.education_level]);
+        if (flat) list.push({ t: flat, f: claimText([p.major, p.field_of_study, flat]) });
+        const known = list.map((e) => ({ rank: ownDegreeRank(e.t), f: e.f.toLowerCase(), t: e.t.toLowerCase() })).filter((e) => e.rank);
+        if (!known.length) return 'ask';
+        const ok = known.filter((e) => e.rank >= need && (!mba || /\bmba\b|business administration/.test(e.t)));
+        if (!ok.length) return /\bequivalent\b[^?]{0,30}\bexperience\b/.test(q) ? 'ask' : 'no';
+        if (!field) return 'yes';
+        const words = field.split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !CLAIM_STOP_RE.test(w));
+        if (!words.length || ok.some((e) => words.some((w) => claimHas(e.f, w)))) return 'yes';
+        return loose && CLAIM_STEM_RE.test(field) && ok.some((e) => CLAIM_STEM_RE.test(e.f)) ? 'yes' : 'ask';
+      } };
+    }
+
+    // Certificates and professional licences.
+    const certs = q.match(CLAIM_CERTS_RE) || [];
+    if ((certs.length || CLAIM_CERT_RE.test(q)) && !/\b(able|ability) to (obtain|get|acquire|complete)\b/.test(q)) {
+      const words = certs.length ? [...new Set(certs)] : [...new Set(q.split(/[^a-z0-9+#]+/).filter((w) => w.length > 1 && !CLAIM_STOP_RE.test(w)))].slice(0, 6);
+      const any = certs.length > 1 && /\bor\b|\/|\bsuch as\b|\be\.?g\b/.test(q);
+      return { topic: 'cert:' + words.slice().sort().join(' '), settle: (p) => {
+        const own = claimText([p.certifications, p.certs, p.licenses]).toLowerCase();
+        if (!words.length) return own.trim() ? 'yes' : 'ask';
+        const text = own + ' | ' + claimText([p.skills, p.current_title, profileRoles(p).map((r) => r.title)]).toLowerCase();
+        const hit = (w) => claimHas(certs.length ? text : own, w);
+        return (any ? words.some(hit) : words.every(hit)) ? 'yes' : 'ask';
+      } };
+    }
+
+    // Spoken languages other than English.
+    const langs = CLAIM_LANGS.filter((l) => claimHas(q, l));
+    if (langs.length && /\b(speak\w*|fluen\w*|proficien\w*|native|languages?|written|read|write|conversational|(business|professional|working|full|b1|b2|c1|c2)[- ]?(level|proficiency)?)\b/.test(q)) {
+      const high = /\b(native|mother tongue|bilingual)\b/.test(q) ? 'native' : /\b(fluen\w*|professional|business|advanced|full|b2|c1|c2)\b/.test(q) ? 'fluent' : '';
+      const any = /\bor\b/.test(q);
+      return { topic: 'lang:' + langs.slice().sort().join(' ') + ':' + high, settle: (p) => {
+        const mine = claimText(p.languages).toLowerCase();
+        if (!mine.trim()) return 'ask';
+        const one = (l) => {
+          const at = mine.search(new RegExp('\\b' + l + '\\b'));
+          if (at < 0) return 'no';
+          const near = mine.slice(at + l.length, at + l.length + 32).split(/[,;|]/)[0];
+          if (/\b(basic|beginner|elementary|limited|a1|a2)\b/.test(near)) return high ? 'no' : 'yes';
+          if (high === 'native' && !/\b(native|bilingual|mother)\b/.test(near)) return 'ask';
+          return 'yes';
+        };
+        const got = langs.map(one);
+        if (any) return got.includes('yes') ? 'yes' : got.includes('ask') ? 'ask' : 'no';
+        return got.includes('no') ? 'no' : got.includes('ask') ? 'ask' : 'yes';
+      } };
+    }
+
+    /* Your choice (22 Dec 2026): do not stop for these. A fair self-assessment —
+       communication, teamwork, a fast-paced team, everyday office software — is
+       Yes. Only when nothing checkable (a tool, a figure) is named as well. */
+    if (CLAIM_SOFT_RE.test(q) && !/\d/.test(q) && !CLAIM_TECH.some((t) => t[0] !== 'excel' && claimHas(q, t[0]))) {
+      return { topic: 'soft:' + CLAIM_SOFT_RE.exec(q)[0], settle: () => 'yes' };
+    }
+
+    // Experience with something: named tools first, then the words of the topic.
+    if (!/\b(with|for) (us|our|this (company|organi[sz]ation|firm))\b/.test(q) && /\b(experience|experienced|expertise|familiar\w*|proficien\w*|skilled|knowledge\w*|hands.?on|background in|comfortable (with|using|working)|(have|did|do) you (ever )?(use|used|work(ed)? (with|on)|built|deployed|developed|managed|led))\b/.test(q)) {
+      const tech = CLAIM_TECH.filter((t) => t.some((n, i) => (i === 0 || n.length > 3) && claimHas(q, n)));
+      if (tech.length) {
+        const any = tech.length > 1 && /\bor\b|\/or\b|\bsuch as\b|\be\.?g\b|\bsimilar\b|\bone of\b/.test(q);
+        return { topic: 'tech:' + tech.map((t) => t[0]).sort().join(' ') + (any ? ':any' : ''), settle: (p) => {
+          const text = claimEvidence(p);
+          const hit = (t) => t.some((n) => claimHas(text, n));
+          return (any ? tech.some(hit) : tech.every(hit)) ? 'yes' : 'ask';
+        } };
+      }
+      const words = [...new Set(q.split(/[^a-z0-9+#]+/).filter((w) => w.length > 3 && !CLAIM_STOP_RE.test(w)))].slice(0, 8);
+      // "Comfortable with weekend shifts?" is willingness, not a claim.
+      if (!words.length || !/\b(experience|experienced|expertise|familiar\w*|proficien\w*|skilled|knowledge\w*|hands.?on|background in|(have|did) you (ever )?(used?|work(ed)? (with|on)|built|deployed|developed|managed|led))\b/.test(q)) return null;
+      if (/\d/.test(q)) return { topic: 'exp:' + q.replace(/[^a-z0-9]+/g, ' ').trim(), settle: () => 'ask' };   // "managed 50+ people": a figure is not guessed
+      return { topic: 'exp:' + words.slice().sort().join(' '), settle: (p) => {
+        const text = claimEvidence(p);
+        const n = words.filter((w) => new RegExp('\\b' + (w.length > 6 ? w.slice(0, 6) : w.replace(/s$/, ''))).test(text)).length;
+        return n >= Math.ceil(words.length / 2) ? 'yes' : 'ask';
+      } };
+    }
+    return null;
+  }
+  function claimNations(p) {
+    return [p.nationality, p.citizenship, p.second_nationality, p.nationality2, p.second_citizenship].map(claimCountry).filter(Boolean);
+  }
+  function claimEvidence(p) {
+    return claimText([p.skills, p.certifications, p.certs, p.summary, p.current_title, profileRoles(p).map((r) => [r.title, r.description])]).toLowerCase();
+  }
+  // A Yes / No you gave yourself to the same claim, however it was worded then.
+  function manualClaimAnswer(topic) {
+    for (const k of Object.keys(_manualKeys)) {
+      const a = String(_answerBank[k] || '').trim().toLowerCase();
+      if (!/^(yes|no)\b/.test(a)) continue;
+      const c = claimOfQuestion(k);
+      if (c && c.topic === topic) return a.startsWith('yes') ? 'yes' : 'no';
+    }
+    return '';
+  }
+  function profileClaimAnswer(question, p) {
+    try {
+      const c = claimOfQuestion(question);
+      if (!c) return null;
+      return manualClaimAnswer(c.topic) || c.settle(p || {});
+    } catch (_) { return null; }
+  }
+  /* The claim in a question no other rule owns (conflicts of interest, where you
+     live and the right to work have rules of their own). */
+  function factClaim(question) {
+    const q = String(question || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    if (!q || knockoutPolicy(q, _policyProfile) || additionalCitizenshipAnswer(q) || locatedInAnswer(q) || packKnockoutNo(q) || SMS_OPTIN_RE.test(q)) return null;
+    const c = claimOfQuestion(q);
+    if (!c || (!/^(us-person|citizen|clearance)/.test(c.topic) && workAuthorisationAnswer(q))) return null;
+    return profileClaimAnswer(q, _policyProfile);
+  }
+  /* ── v17.92 claims end ── */
+
   // Smart Yes/No determination based on question context
+  // 'yes' | 'no' | 'eeo' | '' — '' means nothing settles it: never answered with a guess.
   const SMS_OPTIN_RE = /\b(may|can|could) we (text|sms|send (you )?(a )?(text|sms))|\b(text|sms)\s*(message|messaging|alert|update|notification)s?\b[^?.]{0,80}\b(consent|opt.?in|receive|agree|permission|authori[sz]e)|\b(consent|opt.?in|agree|permission|authori[sz]e)\b[^?.]{0,80}(\b(text|sms)\s*(message|messaging|alert|update|notification)s?\b|\bsms\b|\btext (me|you)\b)|\b(join|subscribe to)\b[^?.]{0,40}\b(talent (community|network|pool)|newsletter|mailing list)|\bmarketing (communications?|emails?|messages?)\b/;
   function determineYesNo(questionText) {
     const q = questionText.toLowerCase();
@@ -2661,6 +2958,7 @@
     { const ac = additionalCitizenshipAnswer(q); if (ac) return ac; }
     { const li = locatedInAnswer(q); if (li) return li; }
     { const ko = packKnockoutNo(q); if (ko) return ko; }
+    { const fc = factClaim(q); if (fc) return fc === 'ask' ? '' : fc; }
     const wa = workAuthorisationAnswer(q);
     if (wa) return wa;
 
@@ -2684,7 +2982,7 @@
     const strongNo = [
       /require.*(sponsor|visa|work.?permit)/, /need.*(sponsor|visa|work.?permit)/,
       /(require|requiring|need|needing).*sponsorship/, /sponsorship.*(required|needed)/,
-      /previously.*worked.*for/, /former.*employee/, /current.*employee/,
+      /previously.*worked.*for/, /\bworked (with|for|at) (us|our (company|firm|organi[sz]ation))\b/, /former.*employee/, /current.*employee/,
       // "Have you applied to this company in the last 6 months?" — the same
       // question as "applied before", with a window on it.
       /(applied|interviewed)\s+(to|with|for|at)\s+(this|our|the)\s+(company|organi[sz]ation|firm|business|role|position|team)/,
@@ -2713,25 +3011,30 @@
       return 'no';
     }
 
+    // v17.92 — "Is your notice period less than 3 months?": by your notice period.
+    {
+      const np = /notice period\b[^?]{0,30}\b(?:less than|under|shorter than|within|up to|no more than|at most|maximum(?: of)?)\s*(\d+)\s*(day|week|month)/.exec(q);
+      const mine = np && /(\d+)\s*(day|week|month)/.exec(String((_policyProfile && _policyProfile.notice_period) || DEFAULTS.notice || '').toLowerCase());
+      if (mine) { const D = { day: 1, week: 7, month: 30 }; return mine[1] * D[mine[2]] <= np[1] * D[np[2]] ? 'yes' : 'no'; }
+    }
+
     // Relocation / mobility, once the strong-No knockouts have had their say.
     if (RELOCATION_RE.test(q)) return 'yes';
 
     // Softer "No" intents — only applied when NO yes-word is present.
     const softNo = [/accommodation.*require/, /\brestriction/, /do you have.*(disability|felony|conviction|criminal)/];
 
-    // Questions that should be "Yes".
+    /* Questions that should be "Yes": what you are willing and free to do, and
+       consents. Facts about you (experience, licences, citizenship, where you
+       live) are not in this list any more: see the claims above. */
     const yesPatterns = [
-      ELIGIBILITY_WORD_RE, /proficien/, /experience.*have/,
-      /comfortable/, /familiar/, /willing/, /\bable\b/, /available/, /can.*start/,
-      /can.*commute/, /relocat/, /consent|agree|acknowledge|certify|confirm|attest/,
+      ELIGIBILITY_WORD_RE, /comfortable/, /willing/, /\b(doable|feasible|ok(ay)? with|happy (to|with)|open to|prepared to)\b/, /\bable\b/, /available/, /can.*start/,
+      /can.*commute/, /relocat/, /consent|agree|acknowledge|certify|confirm|attest|\bdeclar(e|ation)\b|\bunderstand\b|\baccept\b|\bhave (you )?read\b/,
+      /\b(internet|broadband|wi-?fi)\b.{0,20}\b(connection|access)\b|\bplace to work\b|\bhome office\b|\bconsidered for (other|future|similar)\b/,
+      /\b(interested in|excited|ready to|free to|happy to|legal(ly)? (working )?age)\b/,
       /background.*check/, /drug.*test|screening/, /over.*18|18.*years|at.*least.*18/,
-      /driving|license|licence/, /speak.*english|english.*proficien/, /reside/, /based.*in/,
-      /commit/, /right.*work/, /work.*right/, /passport|citizen/,
-      /docker|terraform|kubernetes|python|java|react|node|aws|azure|gcp|sql|typescript/,
-      /debugging|network|linux|backend|developer|devops|sre|programming|rust|code|golang/,
-      /production.*environment/, /hands.?on.*experience/, /do you have experience/,
-      /have you.*experience/, /are you.*proficient/, /are you.*experienced/,
-      /are you.*comfortable/, /can you/, /will you/, /would you be willing/,
+      /speak.*english|english.*proficien|(proficien\w*|fluen\w*) in english/,
+      /commit/, /right.*work/, /work.*right/, /can you/, /will you/, /would you be willing/,
       /reliable.*transport/, /work.*(night|weekend|holiday|overtime|shift|flexible)/,
       /travel.*up.*to/, /submit.*to/, /complete.*assessment/
     ];
@@ -2739,7 +3042,7 @@
     const shouldSoftNo = softNo.some(r => r.test(q));
     if (shouldSoftNo && !shouldYes) return 'no';
     if (shouldYes) return 'yes';
-    return 'yes'; // Default to yes for unknown
+    return ''; // v17.92: unknown is unknown. It was 'yes'.
   }
 
   // Experience range scoring (7+, 5-7, 3-5, 0-3)
@@ -2889,6 +3192,11 @@
         return '';
       }
     }
+    // v17.92 — a claim about you: a loosely matched saved answer never settles it.
+    {
+      const fc = factClaim(questionText);
+      if (fc) return (fc === 'yes' && /^(yes|y|true)$/.test(s)) || (fc === 'no' && /^(no|n|false)$/.test(s)) ? saved : '';
+    }
     // The pack's export-control / conflict questions are knockouts too (see packKnockoutNo).
     if (!KNOCKOUT_Q_RE.test(questionText) && !packKnockoutNo(String(questionText).toLowerCase().replace(/ +/g, ' '))) return saved;
     let want = '';
@@ -2910,6 +3218,16 @@
   function savedAnswerFor(questionText) {
     return safeKnockoutAnswer(
       findSavedResponseMatch(questionText) || getLearnedAnswer(questionText), questionText);
+  }
+
+  /* "How would you rate your German / Kubernetes?" — "advanced" only for a
+     language or tool your profile (or an answer of yours) shows. */
+  function levelIsYours(question, p) {
+    const q = String(question || '').toLowerCase();
+    const named = CLAIM_LANGS.some((l) => claimHas(q, l)) || CLAIM_TECH.some((t) => claimHas(q, t[0]));
+    if (!named) return true;
+    const subject = CLAIM_LANGS.filter((l) => claimHas(q, l)).join(' and ') || CLAIM_TECH.filter((t) => claimHas(q, t[0])).map((t) => t[0]).join(' and ');
+    return profileClaimAnswer((CLAIM_LANGS.some((l) => claimHas(q, l)) ? 'do you speak fluent ' : 'do you have experience with ') + subject, p) === 'yes';
   }
 
   function answerKnockoutRadioGroup(radios, parent, p) {
@@ -3012,7 +3330,7 @@
     }
 
     // 4. Proficiency level questions
-    if (/proficien|skill.?level|expertise|competenc|rating|how.*(rate|would you rate)/i.test(questionText)) {
+    if (/proficien|skill.?level|expertise|competenc|rating|how.*(rate|would you rate)/i.test(questionText) && levelIsYours(questionText, p)) {
       const levels = ['expert', 'advanced', 'proficient', 'experienced', 'senior', 'strong', 'high', 'fluent', '5', '4'];
       for (const level of levels) {
         const match = radios.find(r => choiceLabel(r).includes(level));
@@ -3022,11 +3340,10 @@
 
     // 5. Education level questions
     if (/education.*level|highest.*degree|completed.*degree|level.*education/i.test(questionText)) {
-      const levels = ["master", "master's", "graduate", "postgraduate", "bachelor", "undergraduate"];
-      for (const level of levels) {
-        const match = radios.find(r => choiceLabel(r).includes(level));
-        if (match) return commitChoice(match);
-      }
+      // v17.92 — the degree on your profile, not "master" for everyone.
+      const own = Math.max(0, ...[p.highest_degree, p.education_level, p.degree].concat((Array.isArray(p.education) ? p.education : []).map((e) => e && e.degree)).map((d) => ownDegreeRank(d)));
+      const match = own && radios.find(r => ownDegreeRank(choiceLabel(r)) === own);
+      if (match) return commitChoice(match);
     }
 
     // 6. Salary range / compensation band questions
@@ -3045,15 +3362,15 @@
       if (bestMatch) return commitChoice(bestMatch);
     }
 
-    // 7. Default: try guessValue match, then "Yes"
+    // 7. Default: try guessValue match. v17.92: no longer "Yes" when nothing matches.
     const lbl = getLabel(radios[0]);
     const guess = guessFieldValue(lbl, p, radios[0]);
     if (guess) {
-      const match = radios.find(r => choiceLabel(r).includes(guess.toLowerCase()));
+      const g = guess.toLowerCase();
+      const match = radios.find(r => choiceLabel(r) === g) || (g.length > 3 ? radios.find(r => choiceLabel(r).includes(g)) : null);
       if (match) return commitChoice(match);
     }
-    const yes = radios.find(r => /\byes\b/i.test(choiceLabel(r)));
-    if (yes) return commitChoice(yes);
+    LOG(`Left for you: "${questionText.slice(0, 80)}" (nothing in your profile answers it)`);
     return false;
   }
 
@@ -3124,7 +3441,7 @@
         }
         if (bestMatch && bestScore > 0) { realClick(bestMatch); answered++; continue; }
       }
-      if (/proficien|skill|expertise|level|rating/i.test(groupText)) {
+      if (/proficien|skill|expertise|level|rating/i.test(groupText) && !/degree|education/i.test(groupText) && levelIsYours(groupText, p)) {
         const levels = ['expert', 'advanced', 'proficient', 'experienced', 'strong', 'senior', 'high'];
         for (const level of levels) {
           const match = btns.find(b => b.textContent?.trim().toLowerCase().includes(level));
@@ -8562,6 +8879,15 @@
      your answer. "Will you now or in the future require sponsorship…? (You must
      answer "Yes" if your visa is tied to your partner's…)" came back Yes. */
   window.__uaWdYears = () => { try { return yearsAnswer(_policyProfile || {}); } catch (_) { return ''; } };
+  // Recruiting chatbots (Paradox, Phenom…): the same answers, from your profile.
+  window.__uaChatAnswer = (question, kind) => {
+    const q = String(question || '').replace(/\s+/g, ' ').trim(), p = _policyProfile || {};
+    if (kind === 'yesno') { const d = determineYesNo(q.toLowerCase()); return d === 'yes' ? 'Yes' : d === 'no' ? 'No' : ''; }
+    if (/\b(salary|compensation|pay|rate)\b/i.test(q)) return String(p.expected_salary || '').trim() || SALARY_NEGOTIABLE;
+    if (/\bhow (many|long)\b[^?]*\b(years?|experience)\b|\byears of\b/i.test(q)) return yearsAnswer(p);
+    if (/\b(start|available|notice)\b/i.test(q)) return freshStartDate(p.availability || p.notice_period || DEFAULTS.availability, p);
+    return '';
+  };
   window.__uaWdKnockout = (label) => {
     try {
       if (isManualAnswer(label, null)) return null;
@@ -8569,6 +8895,8 @@
       if (!l) return null;
       const pol = knockoutPolicy(l, _policyProfile);
       if (pol === 'yes' || pol === 'no') return pol === 'yes' ? 'Yes' : 'No';
+      const fc = factClaim(l);
+      if (fc) return fc === 'yes' ? 'Yes' : fc === 'no' ? 'No' : null;
       if (!(additionalCitizenshipAnswer(l) || locatedInAnswer(l) || packKnockoutNo(l) || workAuthorisationAnswer(l))) return null;
       const d = determineYesNo(l);
       return d === 'yes' ? 'Yes' : d === 'no' ? 'No' : null;
@@ -12246,10 +12574,7 @@
           return guess && t.includes(guess.toLowerCase());
         });
         if (match) realClick(match);
-        else {
-          const yes = radios.find(r => /yes|true/i.test(r.value || $(`label[for="${CSS.escape(r.id)}"]`)?.textContent || ''));
-          if (yes) realClick(yes);
-        }
+        else answerKnockoutRadioGroup(radios, radios[0].closest('fieldset,[data-test-form-builder-radio-button-form-component],[role="radiogroup"]') || radios[0].parentElement, p);   // v17.92: was always Yes
       }
 
       // Look for Next / Review / Submit
@@ -15908,7 +16233,8 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
       { k: 'school', l: 'School/University' }, { k: 'degree', l: 'Degree' }, { k: 'major', l: 'Major' },
       { k: 'graduation_year', l: 'Grad Year' }, { k: 'current_title', l: 'Job Title' }, { k: 'current_company', l: 'Company' },
       { k: 'expected_salary', l: 'Expected Salary' }, { k: 'years', l: 'Years Experience' }, { k: 'nationality', l: 'Nationality' },
-      { k: 'skills', l: 'Skills' }, { k: 'notice_period', l: 'Notice Period' }, { k: 'visa_status', l: 'Visa Status' },
+      { k: 'skills', l: 'Skills' }, { k: 'certifications', l: 'Certifications' }, { k: 'languages', l: 'Languages (German fluent, French basic)' },
+      { k: 'drivers_license', l: "Driver's Licence (Yes / No)" }, { k: 'security_clearance', l: 'Security Clearance (None / level)' }, { k: 'notice_period', l: 'Notice Period' }, { k: 'visa_status', l: 'Visa Status' },
     ];
     const profContainer = document.getElementById('ua-prof-fields');
     const profPanel = document.getElementById('ua-prof');
@@ -20075,11 +20401,8 @@ Result: Shipped my first production change in week three and my notes doc became
     } catch (_) { return false; }
   }
 
-  function determineYesNo(q) {
-    const t = (q || '').toLowerCase();
-    if (/require.*sponsor|need.*visa|need.*sponsorship|convict|felony|criminal|previously.*worked|former.*employee|family.*member.*work/.test(t)) return 'No';
-    return 'Yes';
-  }
+  // v17.92 — the same rules and profile as every form; '' = left for you.
+  const chatAnswer = (q, kind) => { try { return (window.__uaChatAnswer && window.__uaChatAnswer(q, kind)) || ''; } catch (_) { return ''; } };
 
   async function answerChatPrompt(promptEl, inputEl) {
     const q = promptEl.textContent || '';
@@ -20088,7 +20411,8 @@ Result: Shipped my first production change in week three and my notes doc became
     const yes = btns.find(b => /^yes$/i.test((b.textContent || '').trim()));
     const no  = btns.find(b => /^no$/i.test((b.textContent || '').trim()));
     if (yes && no) {
-      const decision = determineYesNo(q);
+      const decision = chatAnswer(q, 'yesno');
+      if (!decision) { LOG('Chat question left for you: ' + q.slice(0, 80)); return false; }
       (decision === 'No' ? no : yes).click();
       return true;
     }
@@ -20103,11 +20427,7 @@ Result: Shipped my first production change in week three and my notes doc became
     // Fallback: type into input
     if (inputEl) {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-      // (DEFAULTS lives in another closure — keep these in step with it)
-      const answer = /salary|pay|rate/i.test(q) ? '60000'
-                   : /years|experience/i.test(q) ? '9'
-                   : /start|available/i.test(q) ? "1 month's notice"
-                   : '';
+      const answer = chatAnswer(q, 'text');
       if (!answer) return false;   // unknown question: leave it for you rather than invent "Yes"
       setter?.call(inputEl, answer);
       inputEl.dispatchEvent(new Event('input', { bubbles: true, composed: true }));

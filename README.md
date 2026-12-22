@@ -5702,6 +5702,19 @@ On 1.28.0, these pass:
 - the leave-page test, 11/11;
 - the DOM units, 26/26, 4/4, 2/2 and 14/14.
 
+## v17.92 — nothing private kept, no invented Yes, only the employer's codes (22 Dec 2026)
+
+From the full audit of v17.91. Each fault was reproduced in a real browser or by running the shipped code first.
+
+- **Saved answers.** `autofill-coordinator.js` kept every short answer typed on any website (a card number, its CVV and a social security number in the test), let any web page change what was kept, and typed those values into job forms. It now only does turn-taking: it keeps no values, takes none from a page, and deletes the old `afc_bank`. **Job Genie ships the same file and needs the same change in its own repository.**
+- **Learning.** Your own answers are learned on job applications only, not on every site. Card, bank and identity numbers, passwords and one-time codes are never learned, and any already saved are removed.
+- **Claims about you.** A degree, certificate, licence, clearance, citizenship, language or experience with a named tool is answered from your profile. When nothing there settles it, the question is left for you: it is listed under "Questions to answer", and one answer covers every wording of the same claim. Fair self-assessments (communication, teamwork, fast-paced work, everyday office software) are Yes and never stop a job. Before, anything unrecognised was answered Yes (PhD, registered nurse, CISSP, "U.S. person").
+- **Not changed:** right to work Yes, sponsorship No, AWS certification Yes, additional citizenship No, total career years, and the v17.71 rule for "do you reside in…".
+- **Profile editor:** Certifications, Languages, Driver's Licence and Security Clearance can be filled in. Skills are also read from Jobright's own profile when it holds them.
+- **Codes from the signed-in Gmail** are used only when the email is from the employer or its ATS, or is plainly about an application. Bank and payment codes never are.
+- The recruiting-chat handler and LinkedIn Easy Apply use the same rules (they had their own "Yes", "9 years" and "60000").
+- Tests: `tests/v1792.test.js`.
+
 ## v17.91 — Workday autopilot never waits for you (21 Dec 2026)
 
 Max: "in general i dont need 'Workday autopilot · Needs you' just resume without needing my manual effort".

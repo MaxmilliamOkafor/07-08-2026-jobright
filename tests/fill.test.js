@@ -1458,7 +1458,8 @@ if (!/ELIGIBILITY_WORD_RE/.test(reLines)) throw new Error('regex constants not f
 new Function('exports', `
   const LOG = () => {};
   const DEFAULTS = { years: '7' };
-  const _policyProfile = {};
+  const _policyProfile = { skills: 'Linux, Bash, Python, Go' };
+  ${require('./claims-lib.js')(src)}
   ${body('yearsAnswer')}
   ${body('knockoutPolicy')}
   ${body('safeKnockoutAnswer')}
@@ -2629,7 +2630,8 @@ console.log('knockout answers are the ones that do not get you rejected');
   new Function('exports', `
     ${reLines}
     const DEFAULTS = { years: '7' };
-    const _policyProfile = {};
+    const _policyProfile = { skills: 'Linux', notice_period: '1 month' };
+    ${require('./claims-lib.js')(src)}
     ${body('yearsAnswer')}
     ${body('knockoutPolicy')}
     ${body('workAuthorisationAnswer')}
@@ -2673,7 +2675,8 @@ console.log('knockout answers are the ones that do not get you rejected');
     ['Can you work in Belgium without requiring a visa?', 'yes'],
     ['Are you eligible to work in the EU?', 'yes'],
     ['Do you hold a valid work permit for Switzerland?', 'yes'],
-    ['Are you a citizen or permanent resident of Canada?', 'yes'],
+    // v17.92: a citizenship is a fact, not a permission: with no nationality on the profile it is left for you.
+    ['Are you a citizen or permanent resident of Canada?', ''],
     ['Please confirm you do not require visa sponsorship', 'yes'],
     ['I am authorized to work in the US without sponsorship', 'yes'],
     ['Will you be able to work without restrictions?', 'yes'],
@@ -2706,7 +2709,7 @@ console.log('knockout answers are the ones that do not get you rejected');
     ['Can you start within 4 weeks?', 'yes'],
     ['Are you open to travel up to 25%?', 'yes'],
     ['Is your notice period less than 3 months?', 'yes'],
-    ['Do you have a valid driving licence?', 'yes'],
+    ['Do you have a valid driving licence?', ''],   // v17.92: from your profile, else left for you
     ['Are you willing to undergo a drug test?', 'yes'],
     ['Would you be able to work in the office five days a week?', 'yes'],
     ['Are you prepared to relocate at your own expense?', 'yes'],
@@ -2774,7 +2777,7 @@ console.log('v17.4 — the answer bank, native radios, the form\'s own error mes
   // 3. Prior employment phrasings.
   eq('"Have you ever worked for Acme before?" → no', koCtx.decide('have you ever worked for acme before?'), 'no');
   eq('"previously been employed by Acme" → no', koCtx.decide('have you previously been employed by acme?'), 'no');
-  eq('"worked for a startup before" is experience → yes', koCtx.decide('have you ever worked for a startup before?'), 'yes');
+  eq('v17.92: "worked for a startup before" is left for you when your profile does not say', koCtx.decide('have you ever worked for a startup before?'), '');
 
   // 4. A native radio's OWN label, not the group's legend.
   const cl = {};
