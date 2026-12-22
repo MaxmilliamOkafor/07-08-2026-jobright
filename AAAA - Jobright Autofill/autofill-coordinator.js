@@ -416,6 +416,9 @@
   }
   function clickAllowed(el) {
     if (bypass) return true;
+    // A press another tool made, held a moment and handed back (Job Genie's Workday
+    // hold while LazyApply runs): it is that tool's own press, so it goes through.
+    try { if (el && el.__jgWdPass) return true; } catch (_) {}
     const k = classify(el);
     if (!k) return true;
     if (k === 'field' && el instanceof HTMLInputElement && /^(radio|checkbox)$/i.test(el.type)) {
