@@ -77,6 +77,15 @@
   function foreignRunActive() {
     if (Date.now() - foreignAt < 1000) return foreignSeen;
     foreignAt = Date.now(); foreignSeen = false;
+    /* Run markers on <html>: LazyApply (data-lazyapply-run, set from the first
+       moment of its run, "0" after) and OptimHire (data-oh-run, refreshed every
+       3 s while it applies in this tab). Either one fresh = not our page. */
+    try {
+      const h = document.documentElement;
+      const la = Number(h && h.getAttribute('data-lazyapply-run')) || 0;
+      const oh = Number(h && h.getAttribute('data-oh-run')) || 0;
+      if ((la && Date.now() - la < 120000) || (oh && Date.now() - oh < 10000)) { foreignSeen = true; return true; }
+    } catch (_) {}
     try {
       const r = document.evaluate("//*[normalize-space(text())='Automation In Progress']", document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
       for (let i = 0; i < r.snapshotLength; i++) {

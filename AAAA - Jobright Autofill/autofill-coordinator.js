@@ -107,7 +107,7 @@
       return r;
     };
   })();
-  const FOREIGN_UI = '[id^="ua-"],[id^="optimhire"],plasmo-csui,[class*="lazyapply"],[id*="lazyapply"],[id^="jg-"],[id*="job-genie" i],[class*="job-genie" i],[id^="afc-"],#autoFillTemplate,[id^="jobalchemy"]';
+  const FOREIGN_UI = '[id^="ua-"],[id^="optimhire"],plasmo-csui,[class*="lazyapply"],[id*="lazyapply"],[id^="jg-"],[id*="job-genie" i],[class*="job-genie" i],[id^="afc-"],#autoFillTemplate,[id^="jobalchemy"],[id^="oh-"],#wd-autopilot-overlay';
   function isOwn(el) {
     let n = el, i = 0;
     while (n && i++ < 80) {
@@ -147,6 +147,9 @@
     if (now() - panelAt < 1000) return panelSeen;
     panelAt = now(); panelSeen = false;
     try {
+      // LazyApply's own run marker (panelKeeper.js): the time while it runs, "0" after.
+      const t = Number(gA(de(), 'data-lazyapply-run')) || 0;
+      if (t > 0 && now() - t < 120000) { panelSeen = true; return true; }
       const host = document.getElementById('autoFillTemplate');
       if (host && host.getClientRects().length) { panelSeen = true; return true; }
       const r = document.evaluate("//*[contains(normalize-space(text()),'Automation In Progress')]", document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
@@ -156,6 +159,8 @@
   }
   function othersTurn() {                  // somebody else is acting right now
     if (leaderRunning()) return true;      // a LazyApply run owns this page
+    // OptimHire marks the tab it is applying in (html[data-oh-run], refreshed every 3 s).
+    if (ME !== 'optimhire') { try { const t = Number(gA(de(), 'data-oh-run')) || 0; if (t > 0 && now() - t < 10000) return true; } catch (_) {} }
     const h = holder();
     if (h && h !== ME && !IS_LEADER) return true;
     return leaderBusy();
