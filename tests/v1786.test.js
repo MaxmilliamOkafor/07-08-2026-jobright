@@ -31,7 +31,7 @@ const make = (profile) => {
   const x = {};
   new Function('exports', 'profile', `${reLines}
     const DEFAULTS = { years: '7', country: 'Ireland' }; const _policyProfile = profile;
-    ${body('yearsAnswer')}${body('knockoutPolicy')}${body('workAuthorisationAnswer')}${body('workAuthOptionIndex')}
+    ${require('./claims-lib.js')(src)}${body('yearsAnswer')}${body('knockoutPolicy')}${body('workAuthorisationAnswer')}${body('workAuthOptionIndex')}
     ${locLib()}
     ${body('additionalCitizenshipAnswer')}${body('packKnockoutNo')}${body('determineYesNo')}
     exports.d = (q) => determineYesNo(q.toLowerCase());`)(x, profile);
@@ -46,6 +46,6 @@ ok(d('Do you have any potential conflicts of interest with this role?') === 'no'
 ok(d('Do you have any relatives working at Acme?') === 'no', 'relatives working at the company -> No');
 ok(make({ outside_activities: 'Board advisor at X' })(OBA) === 'yes', 'outside activity named in the profile -> Yes');
 ok(d('Are you legally authorized to work in the country you reside?*') === 'yes', 'work authorisation still Yes');
-ok(d('Do you have experience building relationships with stakeholders at enterprise clients?') === 'yes', 'stakeholder-relationship experience stays Yes');
+ok(d('Do you have experience building relationships with stakeholders at enterprise clients?') !== 'no', 'stakeholder-relationship experience is not a conflict of interest');
 console.log(`  v17.86: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -416,6 +416,18 @@
     return next;
   }
 
+  // v17.93 — one page's changes (queueDiff), applied to the stored queue in place.
+  function applyQueueDiff(q, d) {
+    const gone = new Set(d.gone || []);
+    for (let i = q.length - 1; i >= 0; i--) if (gone.has(q[i].id)) q.splice(i, 1);
+    for (const j of q) if (d.set && Object.prototype.hasOwnProperty.call(d.set, j.id)) Object.assign(j, d.set[j.id]);
+    for (const j of d.add || []) if (j && j.id && !q.some((x) => x.id === j.id)) q.push(j);
+    if (Array.isArray(d.order)) {
+      const at = new Map(d.order.map((id, i) => [id, i]));
+      q.sort((a, b) => (at.has(a.id) ? at.get(a.id) : 1e9) - (at.has(b.id) ? at.get(b.id) : 1e9));
+    }
+  }
+
   async function log(msg, cls) {
     try {
       const line = JSON.stringify({ t: Date.now(), m: String(msg), c: cls || '' });
@@ -1376,6 +1388,13 @@
         if (!sender || sender.id !== chrome.runtime.id || !sender.tab) return;
         uaResolveWorkable(String(msg.id || '')).then((r) => { try { sendResponse(r); } catch (_) {} },
           (e) => { try { sendResponse({ url: '', why: String((e && e.message) || e) }); } catch (_) {} });
+        return true;
+      }
+
+      // v17.93 — a page changed the queue: applied here, in turn with everything else that writes it.
+      if (msg.type === 'UA_Q_CHANGE') {
+        if (!sender || sender.id !== chrome.runtime.id || !msg.diff || typeof msg.diff !== 'object') return;
+        withQueue((q) => { applyQueueDiff(q, msg.diff); return true; }).then((r) => { try { sendResponse({ ok: r === true }); } catch (_) {} });
         return true;
       }
 

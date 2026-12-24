@@ -367,10 +367,38 @@
      write ua_q too, so writing a stale in-memory array would clobber results. */
   async function mutateQ(fn) {
     await loadQ();
+    const before = JSON.parse(JSON.stringify(queue));
     fn(queue);
-    await set({ [K.Q]: queue });
+    const diff = queueDiff(before, queue);
+    if (!queueDiffEmpty(diff)) {
+      const ok = await new Promise((res) => {
+        const t = setTimeout(() => res(false), 4000);
+        try { chrome.runtime.sendMessage({ type: 'UA_Q_CHANGE', diff }, (r) => { void chrome.runtime.lastError; clearTimeout(t); res(!!(r && r.ok)); }); }
+        catch (_) { clearTimeout(t); res(false); }
+      });
+      if (ok) await loadQ(); else await set({ [K.Q]: queue });
+    }
     render();
   }
+  /* v17.93 — what THIS page changed in the queue since it last read or saved it:
+     { set: {id: changed fields}, add: [new jobs], gone: [removed ids], order }.
+     The service worker applies it to the stored queue, one change at a time, so
+     two pages saving at once no longer undo each other. */
+  function queueDiff(before, now) {
+    const was = new Map(before.map((j) => [j.id, j])), ids = new Set(now.map((j) => j.id));
+    const d = { set: {}, add: [], gone: before.filter((j) => !ids.has(j.id)).map((j) => j.id), order: null };
+    for (const j of now) {
+      const o = was.get(j.id);
+      if (!o) { d.add.push(j); continue; }
+      const ch = {};
+      for (const k of new Set([...Object.keys(o), ...Object.keys(j)])) if (JSON.stringify(o[k]) !== JSON.stringify(j[k])) ch[k] = j[k] === undefined ? null : j[k];
+      if (Object.keys(ch).length) d.set[j.id] = ch;
+    }
+    const kept = before.filter((j) => ids.has(j.id)).map((j) => j.id), nowKept = now.filter((j) => was.has(j.id)).map((j) => j.id);
+    if (kept.join('\n') !== nowKept.join('\n') || (d.add.length && was.has((now[now.length - 1] || {}).id))) d.order = now.map((j) => j.id);
+    return d;
+  }
+  const queueDiffEmpty = (d) => !d.add.length && !d.gone.length && !d.order && !Object.keys(d.set).length;
 
   /* ─────────────────────────── log ─────────────────────────── */
   /* The log lives in storage so it survives the panel being closed and reopened

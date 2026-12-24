@@ -1,0 +1,11 @@
+<!doctype html><html><head><title>Olivia</title></head><body><h1>Apply with Olivia</h1><div id="log"></div><div id="ctl"></div>
+<script>
+  const QS = [['auth', 'Are you legally authorized to work in Ireland?', 'yn'], ['spons', 'Will you require visa sponsorship?', 'yn'], ['years', 'How many years of experience do you have?', 'text'], ['start', 'When are you available to start?', 'text'], ['nurse', 'Are you a registered nurse?', 'yn'], ['end', 'Thank you!', 'none']];
+  window.__got = {}; let i = 0;
+  function ask() { const [k, q, t] = QS[i]; const m = document.createElement('div'); m.className = 'message'; m.textContent = q; log.append(m);
+    ctl.innerHTML = t === 'yn' ? '<button>Yes</button><button>No</button>' : t === 'text' ? '<input type="text" id="in">' : '';
+    const done = (v) => { window.__got[k] = v; i++; ask(); };
+    ctl.querySelectorAll('button').forEach((b) => { b.onclick = () => done(b.textContent); });
+    const n = document.getElementById('in'); if (n) n.onkeydown = (e) => { if (e.key === 'Enter' && n.value) done(n.value); }; }
+  ask();
+</script></body></html>

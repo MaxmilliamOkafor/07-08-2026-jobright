@@ -194,7 +194,7 @@ eq('SmartRecruiters never advances mid-upload',
   /SmartRecruiters: waiting for the CV upload to finish/.test(src), true);
 eq('no ATS submits through an in-flight upload',
   /Never submit through one\.[\s\S]{0,120}?await waitForResumeUpload\(25000\); \}[\s\S]{0,900}?logFillReport\('Before submit'\)/.test(src), true);
-eq('the CV pass is part of the universal fill', /const cvState = await attachResume\(\);/.test(src), true);
+eq('the CV pass is part of the universal fill', /const cvJob = attachResume\(\)/.test(src), true);
 
 /* ── 10. the stall clock must not run during active work ──────────────────── */
 console.log('stall clock stands down while working');
@@ -517,7 +517,7 @@ eq('there is one place that builds them', /function fireEvent\(el, type, init\)/
 eq('composed is not optional there', /Object\.assign\(\{ bubbles: true, composed: true \}, init \|\| \{\}\)/.test(src), true);
 eq('and the wrapping web component is told as well', /function fireOnHostChain\(el, types\)/.test(src), true);
 eq('nativeSet uses it, so a spl-input actually learns the value',
-  /fireOnHostChain\(el, \['focus', 'input', 'change'\]\)/.test(body('nativeSet')), true);
+  /fireOnHostChain\(el, \['focus'\]\)[\s\S]*fireOnHostChain\(el, \['input', 'change'\]\)/.test(body('nativeSet')), true);
 eq('setSelectValue too', /fireOnHostChain\(sel, \['input', 'change', 'blur'\]\)/.test(body('setSelectValue')), true);
 
 const ffw = src.match(/async function fallbackFill\(\.\.\.a\) \{[\s\S]*?\n  \}/)[0];
@@ -1023,7 +1023,7 @@ eq('and it shows the value actually in force when the panel opens',
 console.log('email-first account walls are recognised');
 const auth = body('looksLikeAuthPage');
 eq('a wall with no password field is still a wall',
-  /if \(authPasswordFields\(\)\.length\) return true;\n    const email = authEmailField\(\);\n    if \(!email\) return false;/.test(auth), true);
+  /if \(authPasswordFields\(\)\.length\) return true;\n    const email = authEmailField\(\);\n    if \(!email[^\n]*\) return false;/.test(auth), true);
 eq('the old password-only test is gone',
   /function looksLikeAuthPage\(\) \{ return \$\$\('input\[type=password\]'\)\.some\(isVisible\); \}/.test(src), false);
 eq('it needs corroboration, not just any email box on any page',
@@ -1458,7 +1458,8 @@ if (!/ELIGIBILITY_WORD_RE/.test(reLines)) throw new Error('regex constants not f
 new Function('exports', `
   const LOG = () => {};
   const DEFAULTS = { years: '7' };
-  const _policyProfile = {};
+  const _policyProfile = { skills: 'Linux, Bash, Python, Go' };
+  ${require('./claims-lib.js')(src)}
   ${body('yearsAnswer')}
   ${body('knockoutPolicy')}
   ${body('safeKnockoutAnswer')}
@@ -1812,7 +1813,7 @@ eq('and it tags every event with the ATS', /ats: \(typeof detectATS === 'functio
    and trusting a wrong number, so it reports from the one function they all
    funnel through. */
 eq('terminal outcomes are reported from the shared save, not from each exit',
-  /async function saveQ\(\) \{ reportTerminalJobs\(\); await st\.set\(SK\.Q, queue\); \}/.test(src), true);
+  /async function saveQ\(\) \{\s*reportTerminalJobs\(\);/.test(src), true);
 const rtj = body('reportTerminalJobs');
 eq('every terminal status counts, successes included',
   /const TERMINAL = \['done', 'failed', 'timeout', 'skipped'\];/.test(src), true);
@@ -2629,7 +2630,8 @@ console.log('knockout answers are the ones that do not get you rejected');
   new Function('exports', `
     ${reLines}
     const DEFAULTS = { years: '7' };
-    const _policyProfile = {};
+    const _policyProfile = { skills: 'Linux', notice_period: '1 month' };
+    ${require('./claims-lib.js')(src)}
     ${body('yearsAnswer')}
     ${body('knockoutPolicy')}
     ${body('workAuthorisationAnswer')}
@@ -2673,7 +2675,8 @@ console.log('knockout answers are the ones that do not get you rejected');
     ['Can you work in Belgium without requiring a visa?', 'yes'],
     ['Are you eligible to work in the EU?', 'yes'],
     ['Do you hold a valid work permit for Switzerland?', 'yes'],
-    ['Are you a citizen or permanent resident of Canada?', 'yes'],
+    // v17.92: a citizenship is a fact, not a permission: with no nationality on the profile it is left for you.
+    ['Are you a citizen or permanent resident of Canada?', ''],
     ['Please confirm you do not require visa sponsorship', 'yes'],
     ['I am authorized to work in the US without sponsorship', 'yes'],
     ['Will you be able to work without restrictions?', 'yes'],
@@ -2706,7 +2709,7 @@ console.log('knockout answers are the ones that do not get you rejected');
     ['Can you start within 4 weeks?', 'yes'],
     ['Are you open to travel up to 25%?', 'yes'],
     ['Is your notice period less than 3 months?', 'yes'],
-    ['Do you have a valid driving licence?', 'yes'],
+    ['Do you have a valid driving licence?', ''],   // v17.92: from your profile, else left for you
     ['Are you willing to undergo a drug test?', 'yes'],
     ['Would you be able to work in the office five days a week?', 'yes'],
     ['Are you prepared to relocate at your own expense?', 'yes'],
@@ -2774,7 +2777,7 @@ console.log('v17.4 — the answer bank, native radios, the form\'s own error mes
   // 3. Prior employment phrasings.
   eq('"Have you ever worked for Acme before?" → no', koCtx.decide('have you ever worked for acme before?'), 'no');
   eq('"previously been employed by Acme" → no', koCtx.decide('have you previously been employed by acme?'), 'no');
-  eq('"worked for a startup before" is experience → yes', koCtx.decide('have you ever worked for a startup before?'), 'yes');
+  eq('v17.92: "worked for a startup before" is left for you when your profile does not say', koCtx.decide('have you ever worked for a startup before?'), '');
 
   // 4. A native radio's OWN label, not the group's legend.
   const cl = {};
@@ -2940,10 +2943,10 @@ console.log('v17.7 — honeypots, seeded phone boxes, select2, Lever location, c
   eq('a seeded box counts as unanswered', /return !!el\.value\?\.trim\(\) && !dialCodeOnly\(el\);/.test(src), true);
   eq('and the fill pass picks it up', /\(!el\.value\?\.trim\(\) \|\| dialCodeOnly\(el\)\) && !isTrapField\(el\)/.test(src), true);
   // 3. select2
-  eq('hidden select2 selects are answered', /deepAll\('select'\)\.filter\(el => \(isVisible\(el\) \|\| isSelect2Native\(el\)\) && !hasFieldValue\(el\)\)/.test(src), true);
+  eq('hidden select2 selects are answered', /deepAll\('select'\)\.filter\(el => \(isVisible\(el\) \|\| isSelect2Native\(el\)\) && !hasFieldValue\(el\) && !splitDateGroup\(el\)\)/.test(src), true);
   eq('and read by the error reader', /isVisible\(el\) \|\| isSelect2Native\(el\) \|\|/.test(src), true);
   // 4. Lever location
-  eq('the Lever driver picks the location from Lever\'s list', /try \{ await leverLocation\(p\); \}/.test(body('leverAutomation')), true);
+  eq('the Lever driver picks the location from Lever\'s list', /leverLocation\(p\)/.test(body('leverAutomation')), true);
   eq('so does the general location pass', /if \(await leverLocation\(p\)\) return 1;/.test(src), true);
   eq('success means the hidden selectedLocation is set', /input\[type="hidden"\]\[name="selectedLocation"\]/.test(body('leverLocation')), true);
   eq('and the general pass never retypes Lever\'s box', /!el\.matches\('input\.location-input\[name="location"\]'\)/.test(src), true);
@@ -2952,7 +2955,7 @@ console.log('v17.7 — honeypots, seeded phone boxes, select2, Lever location, c
   eq('unfixable errors too', /\+ ' \[' \+ describeControl\(e\.el\) \+ '\]'/.test(src), true);
   eq('never its text or value', /value|textContent|innerText/.test(body('describeControl').replace(/\/\*[\s\S]*?\*\//g, '').replace(/el\.options\.length/g, '')), false);
   // 6. Covered Submit
-  eq('every Submit path clears what covers the button first (shared submit ×2, Amazon)', (src.match(/await clearOverSubmit\(/g) || []).length, 3);
+  eq('every Submit path clears what covers the button first (shared submit ×2, a Next that is a submit button, Amazon)', (src.match(/await clearOverSubmit\(/g) || []).length, 4);
   eq('a banner that appeared late is swept right before Submit', /try \{ await dismissCookieBanner\(\); \} catch \(_\) \{\}\n\s*try \{ scrollIfNeeded\(btn\); \} catch \(_\) \{\}/.test(body('clearOverSubmit')), true);
   // 7. Workday wall
   eq('no Workday filling while a password box is on screen',
@@ -3401,7 +3404,7 @@ console.log('v17.23: knockout answers — years 7, AWS certified Yes, everywhere
   eq('"AWS Certification ID" is not a yes/no', P('AWS Certification ID'), '');
   eq('an unrelated question has no fixed answer', P('Are you willing to relocate?'), '');
 
-  const gfv = body('guessFieldValue');
+  const gfv = body('guessFieldValueRaw') + body('guessFieldValue');
   eq('every filler that guesses goes through the rule first (your manual answer still wins)', /knockoutPolicy\(questionText \|\| label, p\)/.test(gfv) && /!isManualAnswer\(label, el\)/.test(gfv), true);
   eq('the yes/no decider follows it', /knockoutPolicy\(q, _policyProfile\); if \(pol === 'yes' \|\| pol === 'no'\) return pol;/.test(body('determineYesNo')), true);
   eq('a saved or learned answer that disagrees is ignored', /your fixed answer to this question is/.test(body('safeKnockoutAnswer')), true);

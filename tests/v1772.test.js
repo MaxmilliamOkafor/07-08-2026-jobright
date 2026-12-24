@@ -35,7 +35,7 @@ const make = (profile) => {
   const x = {};
   new Function('exports', 'profile', `${reLines}
     const DEFAULTS = { years: '7', country: 'Ireland' }; const _policyProfile = profile;
-    ${body('yearsAnswer')}${body('knockoutPolicy')}${body('workAuthorisationAnswer')}${body('workAuthOptionIndex')}
+    ${require('./claims-lib.js')(src)}${body('yearsAnswer')}${body('knockoutPolicy')}${body('workAuthorisationAnswer')}${body('workAuthOptionIndex')}
     ${locLib()}
     ${body('additionalCitizenshipAnswer')}${body('packKnockoutNo')}${body('determineYesNo')}
     exports.d = (q) => determineYesNo(q.toLowerCase());`)(x, profile);

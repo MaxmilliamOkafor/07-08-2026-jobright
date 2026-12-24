@@ -5702,6 +5702,63 @@ On 1.28.0, these pass:
 - the leave-page test, 11/11;
 - the DOM units, 26/26, 4/4, 2/2 and 14/14.
 
+## v17.94 — Jobright 1.29.1, and faults found on real application forms (24 Dec 2026)
+
+**Jobright 1.29.1.** Rebased on the new build with `tools/merge-helper-app.js`. Its one visible change:
+Jobright's panel opens expanded on application pages. "Default Plugin View" in Jobright's settings still decides.
+
+**How the faults were found.** The extension was run on 20 live forms (11 platforms) with an invented person and every
+write request refused, so nothing was sent. Platforms that need an account got a practice form each:
+`node tests/e2e/ats-pack.js` (16 platforms: right answers, sent exactly once, nothing signed up to).
+
+Wrong answers fixed
+- Options match on whole words: "Male" picked "Female", "5" picked "15 years".
+- JazzHR: City, State and Postal all received the street address.
+- "Do you have US Citizenship?" was Yes whatever your nationality; permanent residence of a named country likewise.
+- "Why …" questions received a job title; GitHub / portfolio boxes received a paragraph.
+- "How did you first hear about this role?" received your job title.
+- "Will you require our support with your work authorization?" is a sponsorship question: No.
+- "If located in the US, which city and state…" is N/A for people elsewhere.
+- French, German… level questions received your English level.
+- Lever: every required checkbox was ticked, 30 languages included.
+- Optional consents (SMS, WhatsApp, future vacancies) are no longer ticked.
+
+Forms that never got finished
+- Jobvite opens with "Location of residence: Europe / California / all others". Your country is now matched to its region.
+- JazzHR's Submit is a plain link and was not found. Its disability form also needs today's date beside your name.
+- Pop-up forms (bunq): Escape, sent to close a dropdown, closed the whole application.
+- A "Next" that is technically a submit button counted as the final Submit, and each page waited for a confirmation.
+- Pinpoint: the phone box wiped itself (focus is now sent before the value), and a date drawn as Day / Month / Year
+  lists became "1 / – / 1900".
+- Stripe and others that embed Greenhouse late: the newsletter box was filled and pressed instead of the form.
+- "Are you a Singapore permanent resident?" (Lever) was answered Yes, as a right-to-work question. It is now answered
+  from your nationality.
+- SpeedyApply's Workflow Add-on, with no SpeedyApply profile, still pressed the first "Next" / "Continue" on every
+  ATS except Workday, under our own filler. It now stands down everywhere, as on Workday since v17.83.
+- A slow CV upload no longer holds up the other answers; it is waited for before Submit.
+
+Not tested live: platforms behind a login, and SmartRecruiters (bot check). Those ran on practice forms only.
+
+## v17.93 — nothing private kept, no invented answers, LinkedIn sends once (24 Dec 2026)
+
+From the full audit of v17.91. Each fault was reproduced in a real browser or by running the shipped code first.
+
+- **Saved answers.** `autofill-coordinator.js` kept every short answer typed on any website (a card number, its CVV and a social security number in the test), let any web page change what was kept, and typed those values into job forms. It now only does turn-taking: it keeps no values, takes none from a page, and deletes the old `afc_bank`. **Job Genie ships the same file and needs the same change in its own repository.**
+- **Learning.** Your own answers are learned on job applications only, not on every site. Card, bank and identity numbers, passwords and one-time codes are never learned, and any already saved are removed.
+- **Claims about you.** A degree, certificate, licence, clearance, citizenship, language or experience with a named tool is answered from your profile. When nothing there settles it, the question is left for you: it is listed under "Questions to answer", and one answer covers every wording of the same claim. Fair self-assessments (communication, teamwork, fast-paced work, everyday office software) are Yes and never stop a job. Before, anything unrecognised was answered Yes (PhD, registered nurse, CISSP, "U.S. person").
+- **Not changed:** right to work Yes, sponsorship No, AWS certification Yes, additional citizenship No, total career years, and the v17.71 rule for "do you reside in…".
+- **Profile editor:** Certifications, Languages, Driver's Licence and Security Clearance can be filled in. Skills are also read from Jobright's own profile when it holds them.
+- **Codes from the signed-in Gmail** are used only when the email is from the employer or its ATS, or is plainly about an application. Bank and payment codes never are.
+- The recruiting-chat handler and LinkedIn Easy Apply use the same rules (they had their own "Yes", "9 years" and "60000").
+- **LinkedIn Easy Apply sent the same application twice.** After Submit the listing still showed Easy Apply, and the page walk pressed it again. It now counts as sent once LinkedIn says so or the dialog has closed, and nothing else is pressed. It also attaches your CV when a step has an empty upload box, follows a dialog LinkedIn redraws, and stops at a step that keeps refusing an answer.
+- **Written answers.** "Tell me about a time…" questions got invented stories with invented results ("reduced our P1 incident rate by 60%"). They now say how you work, with no made-up event or figure; "proudest achievement" and "why hire you" use your profile. The cover letter and resume text no longer claim the job ad's keywords as your skills, or fill gaps in your profile with invented jobs. The ready-made answers no longer list certificates for you.
+- **Queue.** Job tabs and the Queue Manager send the worker only what they changed (`UA_Q_CHANGE`), so two saves at once no longer undo each other.
+- Tests: `tests/v1793.test.js`; in a browser, `tests/e2e/chat-linkedin.js linkedin` and `… chat`.
+
+## v17.92 — LazyApply and OptimHire runs are left alone (22 Dec 2026)
+
+Jobright, and the SpeedyApply inside it, never fills or submits a form LazyApply or OptimHire is applying to: their run markers are read from the first moment. Tests: `tests/v1792.test.js`.
+
 ## v17.91 — Workday autopilot never waits for you (21 Dec 2026)
 
 Max: "in general i dont need 'Workday autopilot · Needs you' just resume without needing my manual effort".

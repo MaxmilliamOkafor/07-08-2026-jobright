@@ -326,15 +326,28 @@
     }
     return out;
   }
+  /* v17.93 — whose code is it? A code is used only when the email is from this
+     employer or its ATS, or is plainly about an application. The newest code
+     from anyone used to do, so a bank's passcode could be typed into a form. */
+  const RECRUITING_RE = /\b(careers?|candidates?|recruit\w*|talent|hiring|human resources|job (application|alert)s?|(your|an) application|applying)\b|@[\w.-]*(myworkday|greenhouse-mail|greenhouse|icims|smartrecruiters|ashbyhq|lever|workablemail|workable|successfactors|taleo|jobvite|avature|oraclecloud|workflow\.mail)[\w.-]*/i;
+  const MONEY_CODE_RE = /\b(purchase|payment|transactions?|transfer|withdrawal|payee|online banking|mobile banking|credit card|debit card|card ending|account ending|sign.?in to (online|mobile) bank\w*|wallet)\b/i;
+  const WEAK_TOKEN_RE = /^(www|com|net|org|io|ai|co|eu|uk|us|jobs?|careers?|career|apply|app|application|board|boards|portal|secure|login|auth|hire|hiring|recruiting|talent|oraclecloud|oracle|fa|ocs|myworkdayjobs|myworkday|wd\d+|the|and|group|inc|ltd|llc|plc|gmbh|corp|corporation|company|limited|bank|global|international|technology|technologies|services|solutions|systems|software|digital|mail|email)$/;
+  function codeOwner(e, tokens) {
+    const text = e.title + ' ' + e.summary, hay = (e.from + ' ' + text).toLowerCase();
+    const about = RECRUITING_RE.test(e.from + ' ' + text);
+    if (MONEY_CODE_RE.test(text) && !about) return '';
+    if ([...tokens].some((t) => new RegExp('(^|[^a-z0-9])' + t + (t.length > 4 ? '' : '(?![a-z0-9])')).test(hay))) return 'employer';
+    return about ? 'recruiting' : '';
+  }
   async function findViaGmailSession(hints) {
     const since = Number(hints && hints.since) || 0;
     const cutoff = Math.max(Date.now() - MAX_AGE_MIN * 60000, since - 60000);
     // Words that tie an email to THIS employer: host labels and company names.
     const tokens = new Set();
-    for (const h of (hints && hints.hosts) || []) for (const w of String(h).toLowerCase().split(/[^a-z0-9]+/)) if (w.length > 2 && !/^(www|com|net|org|jobs|careers|apply|oraclecloud|oracle|fa|ocs|myworkdayjobs|wd\d+)$/.test(w)) tokens.add(w);
-    for (const c of (hints && hints.companies) || []) for (const w of String(c).toLowerCase().split(/[^a-z0-9]+/)) if (w.length > 2) tokens.add(w);
+    for (const h of (hints && hints.hosts) || []) for (const w of String(h).toLowerCase().split(/[^a-z0-9]+/)) if (w.length > 2 && !WEAK_TOKEN_RE.test(w)) tokens.add(w);
+    for (const c of (hints && hints.companies) || []) for (const w of String(c).toLowerCase().split(/[^a-z0-9]+/)) if (w.length > 2 && !WEAK_TOKEN_RE.test(w)) tokens.add(w);
     const found = [];
-    let signedIn = false;
+    let signedIn = false, unrelated = 0;
     for (let u = 0; u < 4; u++) {
       for (const label of FEED_LABELS) {
         let res;
@@ -349,16 +362,18 @@
           if (!VERIFY_WORDS_RE.test(text)) continue;
           const code = pickCode(text, hints && hints.len);
           if (!code) continue;
-          const hay = (e.from + ' ' + text).toLowerCase();
-          const tie = [...tokens].some((t) => hay.includes(t));
-          found.push({ code, issued: e.issued, tie, subject: e.title.slice(0, 140) });
+          const owner = codeOwner(e, tokens);
+          if (!owner) { unrelated++; continue; }
+          found.push({ code, issued: e.issued, tie: owner === 'employer', subject: e.title.slice(0, 140) });
         }
       }
     }
     if (!signedIn) return { ok: false, reason: 'gmail-not-signed-in' };
-    if (!found.length) return { ok: false, reason: 'no-message' };
-    // This employer's newest first; otherwise the newest qualifying one (the window is minutes wide).
+    if (unrelated) log(`${unrelated} code(s) in your Gmail not used: not from this employer`);
+    if (!found.length) return { ok: false, reason: unrelated ? 'no-employer-code' : 'no-message' };
+    // This employer's newest first. With no match by name, two different codes are a guess: neither is used.
     found.sort((a, b) => (b.tie - a.tie) || (b.issued - a.issued));
+    if (!found[0].tie && found.some((f) => f.code !== found[0].code)) return { ok: false, reason: 'ambiguous' };
     log(`Verification code found in your signed-in Gmail${found[0].tie ? ' (sender matches the employer)' : ''}`);
     return { ok: true, code: found[0].code, link: null, subject: found[0].subject, source: 'gmail-session' };
   }

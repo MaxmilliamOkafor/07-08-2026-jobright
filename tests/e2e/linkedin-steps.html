@@ -1,0 +1,27 @@
+<!doctype html><html><head><title>Data Engineer | Acme | LinkedIn</title></head><body>
+<main class="jobs-details"><h1>Data Engineer</h1><p>Acme · Dublin, County Dublin, Ireland</p>
+<button class="jobs-apply-button" id="ea" aria-label="Easy Apply to Data Engineer at Acme">Easy Apply</button>
+<div class="jobs-description">We are hiring a Data Engineer. Apply now with your resume.</div></main>
+<div id="host"></div>
+<script>
+  const data = {}; let step = 0;
+  const yn = (n, q) => `<fieldset data-test-form-builder-radio-button-form-component="true"><legend><span>${q}</span></legend>${['Yes', 'No'].map((o) => `<div><input type="radio" id="${n}-${o}" name="${n}" value="${o}"><label for="${n}-${o}">${o}</label></div>`).join('')}</fieldset>`;
+  const STEPS = [
+    `<h3>Contact info</h3><label for="fn">First name</label><input id="fn" name="fn" required><label for="ln">Last name</label><input id="ln" name="ln" required><label for="ph">Mobile phone number</label><input id="ph" name="ph" required>`,
+    `<h3>Resume</h3><label for="resume">Upload resume</label><input type="file" id="resume" name="resume" accept=".pdf,.doc,.docx">`,
+    `<h3>Additional Questions</h3>${yn('auth', 'Are you legally authorized to work in Ireland?')}${yn('spons', 'Will you now or in the future require sponsorship for employment visa status?')}${yn('py', 'Do you have experience with Python?')}<label for="yrs">How many years of work experience do you have with SQL?</label><input id="yrs" name="yrs" type="text" required>`,
+    `<h3>Review your application</h3><p>The employer will also receive a copy of your profile.</p>`,
+  ];
+  function draw() {
+    host.innerHTML = `<div class="jobs-easy-apply-modal artdeco-modal" role="dialog" aria-labelledby="t"><h2 id="t">Apply to Acme</h2><form onsubmit="return false">${STEPS[step]}<p class="artdeco-inline-feedback--error" id="err"></p></form>` +
+      (step < 2 ? '<button type="button" id="next" aria-label="Continue to next step" data-easy-apply-next-button>Next</button>' : step === 2 ? '<button type="button" id="next" aria-label="Review your application">Review</button>' : '<button type="button" id="submit" aria-label="Submit application">Submit application</button>') + '</div>';
+  }
+  function take() {
+    for (const el of host.querySelectorAll('input')) { if (el.type === 'radio') { if (el.checked) data[el.name] = el.value; else data[el.name] = data[el.name] || ''; } else if (el.type === 'file') data[el.name] = el.files[0] ? el.files[0].name : ''; else data[el.name] = el.value; }
+    return [...host.querySelectorAll('input')].every((el) => data[el.name]);
+  }
+  document.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; 
+    if (b.id === 'ea') draw();
+    if (b.id === 'next') { if (take()) { step++; draw(); } else document.getElementById('err').textContent = 'Please enter a valid answer'; }
+    if (b.id === 'submit') { console.log('E2E_SENT ' + JSON.stringify(data)); host.innerHTML = '<div role="dialog" class="artdeco-modal"><h2>Application sent</h2><p>Your application was sent to Acme!</p></div>'; } });
+</script></body></html>

@@ -75,7 +75,7 @@ function gatePage({ store, saAllowed }) {
   eq('not Workday / no answer from the page → unchanged', await gatePage({ store: { autofillEnabled: true } })(), true);
   eq('switched off in its own settings stays off', await gatePage({ store: { autofillEnabled: false }, saAllowed: true })(), false);
   const rule = between('  window.__uaSaAddonAllowed = async function () {', '  /* SpeedyApply with no profile kept showing');
-  eq('decided on Workday only, by SpeedyApply\'s profile', /if \(!isWorkday\(\) \|\| !saEmbedded\(\)\) return true;/.test(rule) && /return !\(sa && !sa\.hasProfile\);/.test(rule), true);
+  eq('decided by SpeedyApply\'s profile, on every ATS (v17.94)', /if \(!saEmbedded\(\)\) return true;/.test(rule) && /return !\(sa && !sa\.hasProfile\);/.test(rule), true);
   eq('SpeedyApply\'s own files are not edited for it', /__uaSaAddonAllowed/.test(fs.readFileSync(path.join(EXT, 'sa-enhancement.js'), 'utf8')), false);
 
   console.log(`\n${pass} passed, ${fail} failed`);
