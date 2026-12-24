@@ -34,7 +34,7 @@ console.log('SuccessFactors: job search and job alerts are not the application')
     ok(A.test(t), 'search/alert name or id: ' + t);
   for (const t of ['firstName', 'email', 'question_123', 'job_application[answers][0]', 'request_search_consent'])
     ok(!A.test(t), 'application name or id is kept: ' + t);
-  ok(/filter\(\(el\) => isVisible\(el\) && !isJobSearchWidget\(el\)\)/.test(fn('hasApplicationForm')), 'hasApplicationForm leaves those boxes out');
+  ok(/filter\(\(el\) => isVisible\(el\) && !isJobSearchWidget\(el\) && /.test(fn('hasApplicationForm')), 'hasApplicationForm leaves those boxes out');
   ok(/\[role=search\]/.test(fn('isJobSearchWidget')), 'anything inside role=search is a search box');
 }
 

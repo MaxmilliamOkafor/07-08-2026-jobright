@@ -164,7 +164,7 @@ eq('a URL match that is not the generic catch-all still wins over the page',
 eq('and the generic catch-all can be replaced by a fingerprint',
   /const byDom = detectATSByDom\(\);/.test(enhSrc), true);
 eq('the dispatcher routes on the resolved platform, not only the URL',
-  /const platform = detectATS\(\);/.test(enhSrc), true);
+  /let platform = detectATS\(\);/.test(enhSrc), true);
 eq('Avature has a driver of its own', /async function avatureAutomation\(\)/.test(enhSrc), true);
 eq('and the dispatcher reaches it', /isAvature\(\) \|\| platform === 'Avature'\) await avatureAutomation\(\);/.test(enhSrc), true);
 eq('the Avature account wall is completed before the form is filled',

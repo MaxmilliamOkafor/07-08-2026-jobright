@@ -1703,6 +1703,59 @@
         !!(el.closest && el.closest('[class*="datepicker" i],[class*="DatePicker"],[class*="date-picker" i],[class*="fab-DatePicker"]'));
     } catch (_) { return false; }
   }
+  /* v17.94 — one date drawn as three lists (Pinpoint: Day, Month, Year). Each was
+     answered on its own: "1", nothing, "1900". Answered together now: the day you
+     can start, today's date, or your date of birth; any other date is yours. */
+  function splitDateGroup(sel) {
+    try {
+      if (!sel || sel.tagName !== 'SELECT') return null;
+      const part = (x) => {
+        const o = Array.from(x.options).map((i) => i.text.trim()).filter(Boolean);
+        const n = o.map(Number).filter((v) => v > 0);
+        if (n.filter((v) => v >= 1900 && v <= 2100).length >= 2) return 'y';
+        if (n.includes(31) && Math.max(...n) === 31) return 'd';
+        if (o.filter((t) => /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i.test(t)).length >= 11 || (n.length === 12 && Math.max(...n) === 12)) return 'm';
+        return '';
+      };
+      let box = sel.parentElement;
+      for (let i = 0; i < 4 && box && box !== document.body; i++, box = box.parentElement) {
+        const all = Array.from(box.querySelectorAll('select'));
+        if (all.length > 3) return null;
+        if (all.length < 3) continue;
+        const g = { box }; for (const x of all) g[part(x) || 'none'] = x;
+        return g.d && g.m && g.y ? g : null;
+      }
+    } catch (_) {}
+    return null;
+  }
+  function fillSplitDates(p) {
+    let n = 0; const seen = new Set();
+    for (const sel of deepAll('select', 200).filter(isVisible)) {
+      const g = splitDateGroup(sel);
+      if (!g || seen.has(g.box)) continue;
+      seen.add(g.box);
+      if ([g.d, g.m, g.y].every((x) => hasFieldValue(x))) continue;
+      let q = '';
+      try { const by = g.box.getAttribute('aria-labelledby'); q = by ? by.split(/\s+/).map((id) => { const e = ownerScope(g.box).getElementById(id); return e ? e.textContent : ''; }).join(' ') : ''; } catch (_) {}
+      for (let b = g.box, i = 0; !q.trim() && b && i < 3; b = b.parentElement, i++) {
+        const l = b.querySelector('legend,label:not(:has(select)),[class*="label" i],[class*="title" i]'); if (l) q = l.textContent || '';
+      }
+      q = q.toLowerCase();
+      let iso = '';
+      if (/\b(birth|dob)\b/.test(q)) iso = String(p.dob || p.date_of_birth || '');
+      else if (/\b(start|available|availability|join|begin|commence)\b/.test(q) && !/\b(end|employment history|previous|school|degree|education)\b/.test(q)) {
+        const t = availableDateFor({ placeholder: 'YYYY-MM-DD', getAttribute: () => '', tagName: 'INPUT' }, p); iso = t;
+      } else if (/\b(today|signature|signed|date of application)\b/.test(q)) iso = todayForField({ placeholder: 'YYYY-MM-DD', getAttribute: () => '', tagName: 'INPUT' }, 0);
+      const m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(iso.trim()) || ((/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(iso.trim()) || []).length ? (([, a, b, c]) => [0, c, a, b])(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(iso.trim())) : null);
+      if (!m) continue;
+      const MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+      const pick = (x, num, isMonth) => Array.from(x.options).find((o) => o.value && (Number(o.text.trim()) === num || (isMonth && o.text.trim().toLowerCase().startsWith(MON[num - 1]))));
+      const y = pick(g.y, +m[1]), mo = pick(g.m, +m[2], true), d = pick(g.d, +m[3]);
+      if (!y || !mo || !d) continue;
+      setSelectValue(g.y, y.value); setSelectValue(g.m, mo.value); setSelectValue(g.d, d.value); n += 3;
+    }
+    return n;
+  }
   function availableDateFor(el, p) {
     // v17.66 — your rule: on Workday, two weeks from the day you apply.
     try { if (/(^|\.)(myworkdayjobs|myworkdaysite|myworkday|workdayjobs)\.com$/i.test(location.hostname)) return todayForField(el, 14); } catch (_) {}
@@ -1781,17 +1834,38 @@
     const l = (label || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
     // v17.67 — a yes/no question that mentions a place is not asking for the place.
     const yn = isYesNoLocationQuestion(label);
+    // v17.94 — "How did you first hear about this ROLE?" was answered with your job title.
+    if (/\b(how|where) did you (first |originally )?(hear|find out|learn|come across)\b/.test(l)) return p.how_heard || p.howHeard || DEFAULTS.howHeard;
+    /* v17.94 — "Your proficiency in French (speaking, reading, writing)" got your
+       English level. Another language: the level your profile gives it, else yours to answer. */
+    if (/\b(proficien\w*|fluen\w*|level|speaking|reading|writing|command)\b/.test(l) && !/\benglish\b/.test(l)) {
+      const lang = CLAIM_LANGS.find((x) => new RegExp('\\b' + x + '\\b').test(l));
+      if (lang) {
+        const m = new RegExp('\\b' + lang + '\\b[^,;|]{0,32}', 'i').exec(claimText(p.languages));
+        const lvl = m && /\b(native|bilingual|fluent|advanced|professional|proficient|upper intermediate|intermediate|conversational|basic|beginner|elementary|a1|a2|b1|b2|c1|c2)\b/i.exec(m[0]);
+        return lvl ? lvl[0] : '';
+      }
+    }
     /* v17.85 — export-control follow-up: "In which country did you obtain
        citizenship, nationality, or permanent residency first?" only applies with
        a second citizenship; with one, N/A. */
     if (/\b(which|what) country\b[^?]{0,60}\b(citizenship|nationality|residen\w*)\b[^?]{0,40}\bfirst\b/.test(l) &&
         !String(p.second_nationality || p.nationality2 || p.second_citizenship || '').trim()) return 'N/A';
+    /* v17.94 — "If located in the US, in what city and state do you reside?" was
+       answered "England". Asked only of people there: city and state when that is
+       your country, otherwise N/A. */
+    const cond = l.match(/^if (?:you (?:are |re |live |reside )?)?(?:currently )?(?:located |based |living |residing |live |reside )?in (?:the )?(us|u s|usa|united states|uk|united kingdom|canada|australia|india|ireland|germany|france)\b/);
+    if (cond && /\b(city|state|province|county|zip|postal|where)\b/.test(l)) {
+      const canon = (c) => { const x = String(c || '').toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim(); return /^(us|u s|usa|u s a|united states.*|america)$/.test(x) ? 'us' : /^(uk|u k|united kingdom|great britain|england|scotland|wales|northern ireland)$/.test(x) ? 'uk' : x; };
+      if (canon(cond[1]) !== canon(p.country || DEFAULTS.country)) return 'N/A';
+      return [p.city, p.state || p.region || p.province].filter(Boolean).join(', ');
+    }
     // "What state do you reside in?" is a value question; it kept coming back
     // "Yes" from a fuzzy saved-answer match, so answer it properly and early.
     if (/what state|which state|state do you (reside|live)|state you (reside|live)|state of (residence|resident)|home state|state province/.test(l))
       return p.state || p.region || p.province || '';
-    if (/first.?name|given.?name|prenom/.test(l)) return p.first_name || p.firstName || '';
-    if (/last.?name|family.?name|surname/.test(l)) return p.last_name || p.lastName || '';
+    if (/first.?name|given.?name|prenom|^first( required)?$/.test(l)) return p.first_name || p.firstName || '';
+    if (/last.?name|family.?name|surname|^last( required)?$/.test(l)) return p.last_name || p.lastName || '';
     if (/middle.?name/.test(l)) return p.middle_name || '';
     if (/preferred.?name|nick.?name/.test(l)) return p.preferred_name || p.first_name || '';
     if (/full.?name|your name|^name$|\blegal name\b/.test(l) && !/company|last|first|user/.test(l)) return `${p.first_name || ''} ${p.last_name || ''}`.trim();
@@ -1826,6 +1900,12 @@
     // v17.85 — "Where do you plan on working from (for payroll tax purposes)?" (Ashby).
     if (/where (do|will|would) you (plan (on|to) )?(be )?work(ing)? from|payroll tax/.test(l)) return placeAnswer(p);
     if (!yn && /location|where.*(you|do you).*(live|located|reside|based)/.test(l)) return placeAnswer(p);
+    if (/\benglish\b/.test(l) && /proficien|fluen|level|skills|rate|assess|how (good|well)/.test(l) && !looksLikeYesNoQuestion(label)) return p.english_level || 'Advanced';
+    if (/\b(public|online|professional) profile\b/.test(l)) return p.linkedin_profile_url || p.linkedin || '';
+    if (/^where (are you|do you)\b.{0,30}\b(based|located|live|living|reside|residing)\b/.test(l)) return placeAnswer(p);
+    // v17.94 — who referred you: from your profile, else nobody did (it got your job title, for the word "role").
+    if (/\b(referred you|were you referred|been referred|who referred|name of [a-z ]{0,30}referr\w*|referrer( s)?( name)?|referral (name|contact))\b/.test(l))
+      return p.referral_name || p.referrer || (/\b(has|have|did|were|was|are)\b/.test(l) ? 'No' : '');
     if (/linkedin/.test(l)) return p.linkedin_profile_url || p.linkedin || '';
     if (/github/.test(l)) return p.github_url || p.github || '';
     if (/website|portfolio|personal.?url/.test(l)) return p.website_url || p.website || '';
@@ -1970,7 +2050,7 @@
     if (/current.?salary|previous.?salary|last.?salary/.test(l)) return p.current_salary || DEFAULTS.salary;
     if (/desired.?salary|expected.?compensation|salary.?expectation/.test(l)) return p.expected_salary || DEFAULTS.salary;
     if (/reason.*leav|why.*leav|motivation.*change/.test(l)) return 'Seeking new growth opportunities and challenges.';
-    if (/strength|strong.?suit|best.?quality/.test(l)) return p.strengths || 'Strong problem-solving skills, effective communication, and attention to detail.';
+    if (/strength|strong.?suit|best.?quality|\b(good|great|best) at\b/.test(l)) return p.strengths || 'Strong problem-solving skills, effective communication, and attention to detail.';
     if (/weakness|area.*improve|development.?area/.test(l)) return p.weaknesses || 'I sometimes focus too much on details, but I have learned to balance thoroughness with efficiency.';
     if (/reference|referee/.test(l) && !/number|phone|email/.test(l)) return 'Available upon request';
     if (/security.?clearance/.test(l)) return p.security_clearance || 'None';
@@ -2173,7 +2253,45 @@
     return v;
   }
 
+  /* v17.94 — found on live forms. "Why Hugging Face, and where would you make the
+     biggest difference in this role?" was answered with the job title (the word
+     "role"), and a required "Github profile" box with a paragraph about
+     experience. An open question never gets a one-word profile fact, and a link
+     box only ever gets a link. */
+  const ESSAY_Q_RE = /\b(why|describe|tell us|tell me|share|explain|walk us|walk me|elaborate|give (us )?an example|what (interests|excites|motivates|attracts|draws|inspires|makes|do you (like|love|enjoy|know))|how (would|did|do|have) you)\b/i;
+  const LINK_BOX_RE = /^\W*(your |link to (your )?)?(git ?hub|git ?lab|linked ?in|portfolio|personal (web)?site|website|stack ?overflow|kaggle|behance|dribbble|twitter)( (profile|account|page|url|link|username|handle|website))*( ?\/ ?\w+)?\W*(\(?(url|link|optional|required)\)?\W*)*$/i;
+  function isLinkBox(label) { return LINK_BOX_RE.test(String(label || '').replace(/\s+/g, ' ').trim()); }
+  function answerSuitsQuestion(val, label, p) {
+    const v = String(val == null ? '' : val).trim();
+    const q = String(label || '').replace(/\s+/g, ' ').trim();
+    if (!v || !q) return v;
+    if (isLinkBox(q)) return /\s/.test(v) ? '' : v;
+    if (q.split(' ').length < 6 || !ESSAY_Q_RE.test(q) || looksLikeYesNoQuestion(q)) return v;
+    const same = (x) => typeof x === 'string' && x.trim() && x.trim().toLowerCase() === v.toLowerCase();
+    const fact = v.length <= 80 && Object.keys(p || {}).some((k) => !/salary|notice|availab|start_date|summary|cover|why|strength|weakness|years/i.test(k) && same(p[k]));
+    if (!fact) return v;
+    return /\bwhy\b|interest|excite|motivat|attract|draw|passion/i.test(q) ? whyAnswer() : '';
+  }
+  /* v17.94 — JazzHR's disability form: "You must enter your name and date". The
+     name was given and the box beside it, labelled only "Date", left empty. */
+  function isSignatureDateBox(label, el) {
+    try {
+      if (!el || el.tagName !== 'INPUT' || !/^\W*(date|date signed|signature date|today'?s date)\W*$/i.test(String(label || ''))) return false;
+      if (/today|sign/i.test(label)) return true;
+      for (let b = el.parentElement, i = 0; b && i < 6 && b !== document.body; b = b.parentElement, i++) {
+        const near = Array.from(b.querySelectorAll('input:not([type=hidden])')).filter((x) => x !== el);
+        if (near.length) return near.some((x) => /^\W*((your |full )?name|signature)\W*$/i.test(getLabel(x) || ''));
+      }
+    } catch (_) {}
+    return false;
+  }
   function guessFieldValue(label, p, el) {
+    if (isSignatureDateBox(label, el)) return todayForField(el, 0);
+    // v17.94 — "Where are you currently based and authorised to work?" wants a place, not Yes.
+    if (el && /^(INPUT|TEXTAREA)$/.test(el.tagName) && !/^(radio|checkbox)$/i.test(el.type || '') && /^\W*where (are|do) you\b.{0,30}\b(based|located|live|living|reside|residing)\b/i.test(String(label || '')) && !isManualAnswer(label, el)) return placeAnswer(p);
+    return answerSuitsQuestion(guessFieldValueRaw(label, p, el), label, p);
+  }
+  function guessFieldValueRaw(label, p, el) {
     // Priority: saved responses → an EXACT learned answer (the user answered this very
     // question before — their answer must beat any generic guess) → built-in guesses →
     // fuzzy learned match as the last resort (kept last to avoid contamination).
@@ -2575,6 +2693,14 @@
        on Fin's Greenhouse form). Their own rules answer them. */
     if (EMBARGO_RE.test(q) && /\b(citizen|national|resident|residency|reside|live|lived|living|located|ordinarily)\b/.test(q)) return null;
     if (ADDL_CITIZENSHIP_RE.test(q)) return null;
+    // v17.94 — "Are you a Singapore permanent resident?" is a fact about one country, not the right to work (claims rules).
+    if (/^\W*(are you|do you (have|hold))\b[^?]{0,60}\bpermanent residen/.test(q) && claimCountry(q) &&
+        !/\b(authori[sz]\w*|eligib\w*|right to work|work permit|visas?|sponsor\w*|legally|work)\b/.test(q)) return null;
+    /* v17.94 — "Will you now or in the future require our support with your work
+       authorization in the country…?" (Personio) asks for sponsorship without the
+       word, and was answered Yes. */
+    if (/\b(requir\w*|need\w*)\b[^?]{0,50}\b(support|assist\w*|help|sponsor\w*)\b[^?]{0,60}\b(work(ing)? (authori[sz]ation|permit|visa)|right to work|visa|immigration)\b/.test(q))
+      return /\b(without|not|never|no longer)\b[^?]{0,25}\b(requir\w*|need\w*)\b/.test(q) ? 'yes' : 'no';
     const sponsorship = SPONSORSHIP_WORD_RE.test(q);
     const strong = AUTH_STRONG_RE.test(q);
     const eligibility = ELIGIBILITY_WORD_RE.test(q);
@@ -2788,7 +2914,7 @@
   }
   function claimCountry(text) {
     const t = String(text || '').toLowerCase();
-    for (const [k, al] of Object.entries(LOC_COUNTRY_ALIASES)) if (al.some((a) => (a === 'us' ? /\b(u\.s\.|the us|us (citizen|national))\b|^us$/.test(t) || /\bu\.s\./.test(t) : claimHas(t, a)))) return k;
+    for (const [k, al] of Object.entries(LOC_COUNTRY_ALIASES)) if (al.some((a) => (a === 'us' ? /\b(u\.s\.|the us|us (citizen(ship|s)?|nationals?|nationality))\b|^us$/.test(t) || /\bu\.s\./.test(t) : claimHas(t, a)))) return k;
     for (const [d, k] of Object.entries(CLAIM_DEMONYMS)) if (claimHas(t, d)) return k;
     return '';
   }
@@ -2820,7 +2946,7 @@
     if (/\bu\.? ?s\.? person\b|\bunited states person\b/.test(q)) {
       return { topic: 'us-person', settle: (p) => (claimNations(p).includes('united states') ? 'yes' : 'ask') };
     }
-    if (/\b(citizens?|citizenship|nationals?|nationality)\b/.test(q) && !/\b(authori[sz]\w*|eligib\w*|right to work|work permit|visa|sponsor\w*|legally)\b/.test(q) && !CLAIM_SKIP_RE.test(q)) {
+    if (/\b(citizens?|citizenship|nationals?|nationality|permanent residen\w*)\b/.test(q) && !/\b(authori[sz]\w*|eligib\w*|right to work|work permit|visa|sponsor\w*|legally)\b/.test(q) && !CLAIM_SKIP_RE.test(q)) {
       const eu = /\b(eu|e\.u\.|eea|european union|european)\b/.test(q);
       const country = claimCountry(q);
       if (country || eu) {
@@ -2832,7 +2958,10 @@
             // Your saved visa status is "EU citizen": Yes, unless your profile names another nationality.
             return mine.length ? 'ask' : 'yes';
           }
-          if (!mine.length || /\bpermanent residen/.test(q)) return 'ask';
+          // v17.94 — "a permanent resident of Singapore?" alone: your profile's "permanent_residency", else no.
+          const pr = claimText(p.permanent_residency || p.permanent_resident);
+          if (/\bpermanent residen/.test(q) && pr) return claimCountry(pr) === country ? 'yes' : 'no';
+          if (!mine.length || (/\bpermanent residen/.test(q) && /\b(citizen|citizenship|national|nationality)\b/.test(q))) return 'ask';
           return 'no';
         } };
       }
@@ -3133,6 +3262,8 @@
     q = q.replace(/\s+/g, ' ').trim();
     const ql = q.toLowerCase();
     const T = (o) => o.text.trim().toLowerCase();
+    const region = regionOption(opts, lbl, p);
+    if (region) return region;
     const yes = opts.find((o) => /^(yes|y|true|oui|ja|s[ií])\b/.test(T(o)));
     const no = opts.find((o) => /^(no|n|false|non|nein)\b/.test(T(o)));
     if (yes && no && opts.length <= 4) {
@@ -4045,9 +4176,58 @@
   // yes/no/decline mapping when the option set is genuinely BINARY (<=3 options that
   // carry clear affirmative/negative polarity, or literal Yes/No) — so it never hijacks
   // a Country / Degree / Year select. Otherwise it defers to value/keyword matching.
+  /* v17.94 — the option whose text is your answer. A plain "contains" chose
+     "Female" for Male (the letters are inside it) and "15 years" for 5. Exact
+     text first, then the shortest option holding the answer as whole words,
+     then as the start of a word ("Master" in "Masters degree"). */
+  function optionByText(opts, val, textOf) {
+    const norm = (t) => String(t == null ? '' : t).toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim();
+    const v = norm(val);
+    if (!v) return null;
+    const list = Array.from(opts || []).map((o) => ({ o, t: norm(textOf ? textOf(o) : (o.text != null ? o.text : o.textContent)) })).filter((x) => x.t);
+    const exact = list.find((x) => x.t === v);
+    if (exact) return exact.o;
+    const esc = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    for (const re of [new RegExp('(^|[^a-z0-9])' + esc + '($|[^a-z0-9])'), v.length >= 3 ? new RegExp('(^|[^a-z0-9])' + esc) : null]) {
+      if (!re) continue;
+      const hits = list.filter((x) => re.test(x.t)).sort((a, b) => a.t.length - b.t.length);
+      if (hits.length) return hits[0].o;
+    }
+    return null;
+  }
+  /* ── v17.94 region begin ── */
+  /* Jobvite opens every application with "Location of residence: Europe /
+     California / All locations except California & Europe". No country is on that
+     list, so nothing matched and no Jobvite form was ever reached. */
+  const REGION_EUROPE_RE = /^(ireland|united kingdom|uk|great britain|england|scotland|wales|northern ireland|germany|france|spain|netherlands|the netherlands|poland|portugal|italy|belgium|sweden|switzerland|norway|iceland|liechtenstein|austria|denmark|finland|luxembourg|malta|cyprus|greece|croatia|slovenia|slovakia|czechia|czech republic|hungary|romania|bulgaria|estonia|latvia|lithuania)$/;
+  const REGION_EEA_NOT = /^(united kingdom|uk|great britain|england|scotland|wales|northern ireland|switzerland)$/;
+  function regionOption(opts, lbl, p) {
+    if (!/\b(location|residence|reside|resident|country|region|located|based|live|living)\b/i.test(String(lbl || ''))) return null;
+    const T = (o) => String(o.text || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const NOT = /\b(except|excluding|other than|outside|not in|non-?|rest of|all other|other)\b/;
+    if (!opts.some((o) => /\b(europe|european|eu|eea|emea|california|except|excluding|outside|rest of (the )?world)\b/.test(T(o)))) return null;
+    const country = String((p && p.country) || DEFAULTS.country || '').toLowerCase().trim();
+    if (!country) return null;
+    const plain = opts.filter((o) => !NOT.test(T(o)));
+    const named = plain.find((o) => claimHas(T(o), country) || (REGION_EEA_NOT.test(country) && !/switzerland/.test(country) && /\b(uk|united kingdom)\b/.test(T(o))));
+    if (named) return named;
+    const us = /^(us|usa|united states( of america)?)$/.test(country);
+    if (us && /^(ca|california)$/i.test(String((p && p.state) || '').trim())) { const c = plain.find((o) => /\bcalifornia\b/.test(T(o))); if (c) return c; }
+    if (us) { const u = opts.find((o) => /^(all )?(the )?(us|usa|u\.s\.a?\.?|united states)\b/.test(T(o))); if (u) return u; }
+    if (REGION_EUROPE_RE.test(country)) {
+      const e = plain.find((o) => /\b(europe|emea)\b/.test(T(o))) || (!REGION_EEA_NOT.test(country) && plain.find((o) => /\b(european union|european economic area|eu|eea)\b/.test(T(o))));
+      if (e) return e;
+    }
+    // Everyone else: the option that leaves out only regions you are not in.
+    const rest = opts.filter((o) => NOT.test(T(o)));
+    return rest.length === 1 && !claimHas(T(rest[0]), country) && !(REGION_EUROPE_RE.test(country) && /\beurope\b/.test(T(rest[0]))) ? rest[0] : null;
+  }
+  /* ── v17.94 region end ── */
   function selectOptionForQuestion(el, lbl, p) {
     const opts = $$('option', el).filter(o => o.value && o.index > 0);
     if (!opts.length) return null;
+    const region = regionOption(opts, lbl, p);
+    if (region) return region;
     const texts = opts.map(o => (o.text || '').trim());
     const q = lbl || '';
     const pols = texts.map(optionPolarity);
@@ -4065,10 +4245,7 @@
     // Value/keyword fallback (exact text, then contains).
     const val = guessFieldValue(lbl, p, el);
     if (val) {
-      const v = val.toLowerCase();
-      return opts.find(o => o.text.trim().toLowerCase() === v)
-        || opts.find(o => o.text.toLowerCase().includes(v))
-        || null;
+      return optionByText(opts, val);
     }
     return null;
   }
@@ -4492,6 +4669,8 @@
       const consent = CONSENT_TEXT_RE.test(txt);
       if (!required && !consent) continue;                       // nothing says we must
       if (MARKETING_TEXT_RE.test(txt)) continue;                 // never opt the user in
+      // v17.94 — nor to text messages or being kept for other vacancies, unless the form insists.
+      if (!required && /\b(sms|text messages?|whatsapp|future (vacanc\w*|positions?|openings?))\b/i.test(txt)) continue;
       try { if (isMarketingCheckbox(cb)) continue; } catch (_) {}
       if (await setCheckboxChecked(cb)) {
         n++;
@@ -4583,6 +4762,7 @@
         if (await fillProfilePassword(el)) fixed++;
         continue;
       }
+      if (el.tagName === 'SELECT' && splitDateGroup(el)) { try { fixed += fillSplitDates(p); } catch (_) {} continue; }
       if (el.tagName === 'SELECT') {
         /* v17.63 — a list that fills itself from another answer (State after
            Country, on Phenom/OpenText) is empty for a moment after that answer.
@@ -4927,6 +5107,7 @@
         el.labels && el.labels.length ? Array.from(el.labels).map((l) => l.textContent).join(' ') : '',
       ].filter(Boolean).join(' ');
       if (TRAP_FIELD_RE.test(corpus)) return true;
+      try { if (typeof isNewsletterBox === 'function' && isNewsletterBox(el)) return true; } catch (_) {}   // v17.94
       // The classic shape: kept out of reach of people on purpose — no tab stop,
       // hidden from assistive tech, and not something the form says is required.
       /* v17.85 — autocomplete="off" is no longer required for this. Workable's
@@ -5090,6 +5271,10 @@
         typeof isWorkday === 'function' && isWorkday()) {
       return reactTypeValue(el, String(val));
     }
+    /* v17.94 — focus BEFORE the value goes in, as when a person types. Sent
+       afterwards, it made Pinpoint's phone box redraw from its own empty state
+       and wipe the number, every time. */
+    fireOnHostChain(el, ['focus']);
     try {
       const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype :
         el.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
@@ -5098,7 +5283,7 @@
     } catch (_) { try { el.value = val; } catch (__) { return false; } }
     // Composed, and repeated on the shadow host chain — otherwise the component
     // that owns this input never learns the value and re-renders it empty.
-    fireOnHostChain(el, ['focus', 'input', 'change']);
+    fireOnHostChain(el, ['input', 'change']);
     // React's synthetic-event bridge wants its own marked input event.
     try {
       const reactEvt = new Event('input', { bubbles: true, composed: true });
@@ -5230,7 +5415,7 @@
     if (DEADLINE_Q_RE.test(l)) return DEFAULTS.noDeadlines;
     if (/availab|start date|when can you start|earliest start/.test(l)) return freshStartDate(p.availability || p.notice_period || DEFAULTS.availability, p);
     if (/educat|degree|qualification/.test(l)) return p.education_level || p.highest_degree || p.degree || "Bachelor's";
-    if (/how did you (hear|find)|source|where did you (see|find)/.test(l)) return DEFAULTS.howHeard;
+    if (/how did you (first )?(hear|find)|source|where did you (see|find)/.test(l)) return DEFAULTS.howHeard;
     return '';
   }
   function setSelectValue(sel, value) {
@@ -5322,6 +5507,7 @@
       LOG('Refusing to click destructive control:', controlName(el).slice(0, 60) || '(unlabelled ×)');
       return false;
     }
+    if (inNewsletterForm(el)) { LOG('Left a newsletter sign-up button alone: ' + String(el.textContent || el.value || '').trim().slice(0, 40)); return false; }
     el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, composed: true }));
     el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, composed: true }));
     el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, composed: true }));
@@ -5972,6 +6158,30 @@
   }
   /* Pick `wanted` (or, for a required field, any sane option) in a custom
      dropdown. Returns true only if the control ended up holding a value. */
+  /* v17.94 — Escape closes an open list, but in a form drawn inside a pop-up the
+     same key closes the POP-UP: on bunq the whole application disappeared after
+     the first dropdown, half filled. There the list is closed by its own control. */
+  function popupFormAround(el) {
+    try {
+      for (let n = el, i = 0; n && i < 40; i++) {
+        if (n === document.body || n === document.documentElement) return null;
+        if (n.nodeType === 1 && ((n.matches && n.matches('dialog,[role="dialog"],[role="alertdialog"],[aria-modal="true"]')) || getComputedStyle(n).position === 'fixed') &&
+            n.querySelectorAll('input:not([type=hidden]),select,textarea,[role="combobox"]').length >= 3) return n;
+        n = n.parentElement || (n.getRootNode && n.getRootNode().host) || null;
+      }
+    } catch (_) {}
+    return null;
+  }
+  function escapeList(el) {
+    if (!el) return;
+    if (el !== document && popupFormAround(el)) {
+      const c = (el.closest && el.closest('[aria-expanded]')) || el;
+      if (c.getAttribute && c.getAttribute('aria-expanded') === 'true') { try { triggerMouse(c); } catch (_) {} }
+      try { if (el.blur) el.blur(); } catch (_) {}
+      return;
+    }
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true, composed: true }));
+  }
   async function commitCustomDropdown(combo, wanted, required) {
     if (!combo || comboHasValue(combo)) return false;
     const want = String(wanted == null ? '' : wanted).replace(/\s+/g, ' ').trim().toLowerCase();
@@ -5992,7 +6202,7 @@
         const opts = Array.from(native.options).filter((o) => norm(o.text) && o.value !== '');
         const hit = opts.find((o) => norm(o.text) === want) ||
           opts.find((o) => norm(o.value) === want) ||
-          opts.find((o) => norm(o.text).includes(want) && want.length > 2);
+          optionByText(opts, want);
         if (hit) {
           setSelectValue(native, hit.value);
           if (native.value === hit.value) {
@@ -6155,7 +6365,7 @@
     }
     /* v17.85 — "How did you hear about this job?" with no LinkedIn option: a job
        found on LinkedIn was on a job board; then social media; then Other. */
-    if (!pick && /\bhow did you (hear|find|learn|come across)\b|\bwhere did you (hear|see|find)\b|\b(referral |application |candidate )?source\b/i.test(qFull)) {
+    if (!pick && /\bhow did you (first |originally )?(hear|find|learn|come across)\b|\bwhere did you (hear|see|find)\b|\b(referral |application |candidate )?source\b/i.test(qFull)) {
       for (const re of [/linkedin/i, /^job ?boards?\b|\bjob (board|site|website|posting)s?\b|online job/i, /social/i, /^other\b/i]) {
         pick = real.find(o => re.test(comboText(o))) || null;
         if (pick) break;
@@ -6172,7 +6382,7 @@
     // guess, and a guess on an application can be an untrue statement.
     if (!pick && required && real.length === 1) pick = real[0];
     if (!pick) {
-      try { combo.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true })); } catch (_) {}
+      try { escapeList(combo); } catch (_) {}
       if (typed) { try { nativeSet(typeBox, ''); } catch (_) {} }   // our search text is not an answer
       return false;
     }
@@ -6462,7 +6672,11 @@
     const container = el.closest('.form-group,.field,.question,[class*="Field"],[class*="Question"],[class*="form-row"],li,.form-item,.ant-form-item,.ant-row,[data-testid],[role="group"],.css-1wa3eu0-placeholder,.MuiFormControl-root,.MuiGrid-item,fieldset,[class*="formElement"],[class*="input-group"],[class*="form-field"]');
     if (container) {
       const lbl = container.querySelector('label,[class*="label"],[class*="Label"],legend,[class*="title"],[class*="prompt"],[class*="question-text"]');
-      if (lbl && lbl !== el && !lbl.contains(el)) return labelWords(lbl);
+      /* v17.94 — JazzHR puts Address, City, State and Postal under one "Address"
+         label that belongs to the first box: the street went into all four. A
+         label for ANOTHER box gives way to this box's own hint. */
+      const others = !!(lbl && lbl.htmlFor && lbl.htmlFor !== el.id && specificPlaceholder && byId(lbl.htmlFor));
+      if (lbl && lbl !== el && !lbl.contains(el) && !others) return labelWords(lbl);
     }
     // Fall back to a specific (non-generic) placeholder before the last-ditch sibling/name guesses.
     if (specificPlaceholder) return specificPlaceholder;
@@ -6481,6 +6695,9 @@
   function isMarketingCheckbox(el) {
     try {
       const t = ((getLabel(el) || '') + ' ' + (el.name || '') + ' ' + (el.id || '')).toLowerCase();
+      // v17.94 — Teamtailor's optional SMS and "future vacancies" boxes were ticked by the validation-error pass.
+      if (/\b(sms|text messages?|whatsapp|future[ _]?(vacanc\w*|positions?|openings?|jobs?))\b|_sms\b|future_jobs/.test(t) &&
+          !el.required && el.getAttribute('aria-required') !== 'true' && !/\*\s*$|^\s*required\b|\brequired\.?\s*$/i.test(getLabel(el) || '')) return true;
       if (!/market|newsletter|promotion|promotional|job.?alert|subscribe|keep me (updated|informed)|notify me|email me about|opt.?in|receive.*(email|update|offer)|similar (jobs|roles|opportunities)/.test(t)) return false;
       // Don't treat a genuine legal consent as marketing even if it mentions "email".
       if (/\b(terms|privacy|consent to the|agree to the|conditions|policy|acknowledge)\b/.test(t) && (el.required || el.getAttribute('aria-required') === 'true')) return false;
@@ -6918,7 +7135,7 @@
       }
     }
     if (!pick) {
-      try { document.activeElement && document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true, composed: true })); } catch (_) {}
+      try { document.activeElement && escapeList(document.activeElement); } catch (_) {}
       return false;
     }
     triggerMouse(pick);
@@ -6982,7 +7199,8 @@
     }
 
     // Select dropdowns — only unselected ones
-    const selects = deepAll('select').filter(el => (isVisible(el) || isSelect2Native(el)) && !hasFieldValue(el));
+    try { filled += fillSplitDates(p); } catch (_) {}
+    const selects = deepAll('select').filter(el => (isVisible(el) || isSelect2Native(el)) && !hasFieldValue(el) && !splitDateGroup(el));
     for (const sel of selects) {
       const lbl = getLabel(sel);
       const lblLower = (lbl || '').toLowerCase();
@@ -7028,10 +7246,14 @@
 
     // Attach the CV if the form wants one and nothing is attached yet. Skipped
     // silently when a file is already there, so we never touch a remove control.
-    try {
-      const cvState = await attachResume();
-      if (cvState === 'attached') filled++;
-    } catch (e) { LOG('CV attach pass error:', e?.message || e); }
+    /* v17.94 — a slow upload no longer holds up the answers. The wait was up to
+       25 s per try, before a single dropdown was touched (a live Greenhouse form
+       sat with nine empty questions). 8 s for the ATS to take the file, then the
+       rest of the form; the upload is waited for again below, before any submit. */
+    const cvJob = attachResume().catch((e) => { LOG('CV attach pass error:', e?.message || e); return ''; });
+    let cvState = await Promise.race([cvJob, sleep(8000).then(() => 'uploading')]);
+    if (cvState === 'attached') filled++;
+    if (cvState === 'uploading') LOG('The CV is still uploading: answering the rest of the form meanwhile');
 
     // A REQUIRED cover letter is its own upload widget, not a text box, and it
     // blocks the submit exactly like a missing CV does. See satisfyCoverLetter.
@@ -7120,15 +7342,17 @@
       refilled++;
       await sleep(200);
     }
-    const verifySelects = deepAll('select').filter(el => isVisible(el) && !hasFieldValue(el));
+    const verifySelects = deepAll('select').filter(el => isVisible(el) && !hasFieldValue(el) && !splitDateGroup(el));
     for (const sel of verifySelects) {
       const lbl = getLabel(sel);
       const val = guessFieldValue(lbl, p, sel);
       if (!val) continue;
-      const opt = selectOptions(sel).find(o => o.text.toLowerCase().includes(val.toLowerCase()));
+      const opt = optionByText(selectOptions(sel), val);
       if (opt) { setSelectValue(sel, opt.value); refilled++; }
     }
     if (refilled > 0) LOG(`Verification pass: re-filled ${refilled} fields that were cleared`);
+
+    if (cvState === 'uploading' && (cvState = await cvJob) === 'attached') filled++;
 
     // FULL-AUTO: commit Google-Places / typeahead location fields LAST so the selection
     // is not clobbered by the verification re-fill above. This clears the common
@@ -7883,6 +8107,11 @@
     const cands = deepQueryAll(
       'button,input[type="submit"],input[type="button"],a[role="button"],[role="button"],spl-button,oj-button'
     ).filter(enabled).filter(el => isSubmitLabel(controlLabel(el)));
+    /* v17.94 — JazzHR's "Submit Application" is a plain link (<a href="#"
+       id="resumator-submit-resume" class="btn">): the form was filled and never
+       sent. Only a link that goes nowhere counts, and only when no button does. */
+    if (!cands.length) cands.push(...deepQueryAll('a[id*="submit" i],a[class*="submit" i],a[class*="btn" i],a[class*="button" i]')
+      .filter(enabled).filter((a) => /^\s*(#.*|javascript:.*)?$/i.test(a.getAttribute('href') || '') && isSubmitLabel(controlLabel(a)) && hasApplicationForm()));
     /* SuccessFactors' career site ends its application form with "Apply" — the
        word excluded above because elsewhere it opens the form. Taken only from
        inside a form that is the application itself (a dozen fields or more). */
@@ -8098,10 +8327,18 @@
     /* The form can live in a same-origin frame (iCIMS: #icims_content_iframe).
        Fields were filled through fieldRoots(), but the button was looked for in
        the top document only — "No submit/next button found" on a full form. */
+    /* v17.94 — <button type="submit">Next</button>: a step, not the end. It was
+       counted as the application's Submit, so every page of a multi-page form then
+       waited for a confirmation that never comes. Pressed below, as a next step,
+       and only when the page has no real Submit. */
+    let stepBtn = null;
+    const STEP_ONLY_RE = /^(next|continue|proceed|next step|next page|save (and|&) (continue|next)|continue to (the )?next( step| page)?)\W*$/i;
     for (const sel of submitSels) {
       let btn = $(sel);
       if (!submitEnabled(btn)) { for (const r of fieldRoots().slice(1)) { const b = r.querySelector(sel); if (submitEnabled(b)) { btn = b; break; } } }
       if (submitEnabled(btn) && notAnApplicationSubmit(btn)) { LOG('Not the application\'s Submit (' + (controlLabel(btn) || sel).slice(0, 40) + ') — left alone'); continue; }
+      if (submitEnabled(btn) && inNewsletterForm(btn)) continue;
+      if (submitEnabled(btn) && STEP_ONLY_RE.test(controlLabel(btn))) { stepBtn = stepBtn || btn; continue; }
       if (submitEnabled(btn)) { LOG('Clicking submit:', sel); await clearOverSubmit(btn); await sleep(500); realClick(btn); markSubmitAttempt(); return 'submitted'; }
     }
     // Fallback: button by text
@@ -8121,6 +8358,14 @@
         noteProgress('submitted');
         return 'submitted';
       }
+    }
+
+    if (stepBtn && submitEnabled(stepBtn)) {
+      LOG('Clicking next/continue: ' + controlLabel(stepBtn).slice(0, 40));
+      await clearOverSubmit(stepBtn);
+      await sleep(300);
+      realClick(stepBtn);
+      return 'next_page';
     }
 
     // Also try Jobright's continue-button
@@ -8153,9 +8398,11 @@
     const nextTextRe = /^(next|continue|proceed|save (and|&) continue|save (and|&) next|agree (and|&) continue|continue to|go to next|next step|save (and|&) submit|review)\b/i;
 
     const findNext = () => {
-      for (const sel of nextSels) { const b = $(sel); if (enabled(b)) return b; }
+      // v17.94 — a newsletter form's own Continue is not the next step.
+      const newsletter = inNewsletterForm;
+      for (const sel of nextSels) { const b = $(sel); if (enabled(b) && !newsletter(b)) return b; }
       return $$('button,a[role="button"],input[type="submit"],input[type="button"]')
-        .filter(enabled)
+        .filter(enabled).filter((b) => !newsletter(b))
         .find(b => { const t = (b.textContent || b.value || '').trim(); return nextTextRe.test(t) && !/cancel|back|previous|\bprev\b|close|sign ?out|log ?out/i.test(t); }) || null;
     };
 
@@ -8804,7 +9051,7 @@
         // Some widgets empty the number when the country changes; put it back.
         if (before && !(tel.value || '').trim()) { nativeSet(tel, before); fireAll(tel, ['input', 'change']); }
       } else {
-        try { tel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true, composed: true })); } catch (_) {}
+        try { escapeList(tel); } catch (_) {}
         if (opened.length) realClick(btn);   // close what we opened
         DIAG('phone.country', `No ${t.country || '+' + t.code} entry in the phone country list`);
       }
@@ -8816,7 +9063,7 @@
     if (!btn) return false;
     // Handle <select> elements directly
     if (btn.tagName === 'SELECT') {
-      const opt = $$('option', btn).find(o => o.text.toLowerCase().includes(value.toLowerCase()));
+      const opt = optionByText($$('option', btn), value);
       if (opt) { setSelectValue(btn, opt.value); return true; }
       return false;
     }
@@ -8828,7 +9075,7 @@
     const items = $$('[data-automation-id="menuItem"],li[role="option"],li[role="menuitem"],li', popup);
     let match = null;
     if (chooser) { try { const pick = chooser(items.map((i) => (i.textContent || '').trim())); if (pick) match = items.find((i) => (i.textContent || '').trim() === pick) || null; } catch (_) {} }
-    if (!match) match = items.find(i => i.textContent?.toLowerCase().includes(value.toLowerCase()));
+    if (!match) match = optionByText(items, value);
     if (match) { realClick(match); await sleep(300); return true; }
     // Try search input within popup
     const searchInput = popup.querySelector('input[type="text"],input[type="search"]') ||
@@ -8840,7 +9087,7 @@
       if (filtered.length) { realClick(filtered[0]); await sleep(300); return true; }
     }
     // Escape to close popup if nothing matched
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
+    escapeList(document.activeElement && document.activeElement !== document.body ? document.activeElement : document);
     return false;
   }
 
@@ -10348,7 +10595,7 @@
         // then value/keyword fallback — applied uniformly across every ATS handler.
         const gv = guessFieldValue(lbl, p, inp);
         const opt = selectOptionForQuestion(inp, lbl, p)
-          || (gv ? $$('option', inp).find(o => o.text.toLowerCase().includes(gv.toLowerCase())) : null);
+          || (gv ? optionByText($$('option', inp), gv) : null);
         if (opt) { setSelectValue(inp, opt.value); }
         await sleep(80);
         continue;
@@ -10763,7 +11010,7 @@
       const picked = wdText(options[i]);
       if (wdSelected(c).length > before || wdSelected(c).some((x) => wdSimilarity(x, picked || wanted) >= 0.85)) { try { input.blur(); } catch (_) {} return true; }
     }
-    try { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true })); input.blur(); } catch (_) {}
+    try { escapeList(input); input.blur(); } catch (_) {}
     await sleep(80);
     return wdSelected(c).some((s) => wdSimilarity(wanted, s) >= 0.6);
   }
@@ -11572,7 +11819,6 @@
       const inp = $(`input[name="${name}"],textarea[name="${name}"]`);
       if (inp && !inp.value?.trim()) { inp.focus({ preventScroll: true }); nativeSet(inp, val); await sleep(50); }
     }
-    try { await leverLocation(p); } catch (e) { LOG('Lever location error:', e?.message || e); }
 
     // Phase 2: Fill by label matching for custom Lever fields
     const inputs = $$('input:not([type=hidden]):not([type=file]):not([type=submit]),textarea,select')
@@ -11583,13 +11829,18 @@
       const val = guessFieldValue(lbl, p, inp);
       if (!val) continue;
       if (inp.tagName === 'SELECT') {
-        const opt = $$('option', inp).find(o => o.text.toLowerCase().includes(val.toLowerCase()));
+        const opt = selectOptionForQuestion(inp, lbl, p) || optionByText($$('option', inp), val);
         if (opt) { setSelectValue(inp, opt.value); }
       } else {
         inp.focus({ preventScroll: true }); nativeSet(inp, val);
       }
       await sleep(50);
     }
+
+    /* v17.94 — after the other answers, and counted as work: Lever's own location
+       search can take 15 s, and the job was dropped as "stalled" with every other
+       question still empty (Palantir's live form). */
+    try { await withBusy('looking up your town on Lever', () => leverLocation(p)); } catch (e) { LOG('Lever location error:', e?.message || e); }
 
     // Phase 3: Location field (Lever has "Where in the US are you located?" etc.)
     const locInputs = $$('input,textarea').filter(el => {
@@ -11608,7 +11859,7 @@
     });
     for (const sp of sponsorInputs) {
       if (sp.tagName === 'SELECT') {
-        const opt = $$('option', sp).find(o => /no/i.test(o.text));
+        const opt = selectOptionForQuestion(sp, getLabel(sp), p) || $$('option', sp).find(o => /^\s*no\b/i.test(o.text));
         if (opt) { setSelectValue(sp, opt.value); }
       } else {
         sp.focus({ preventScroll: true }); nativeSet(sp, DEFAULTS.sponsorship);
@@ -11628,9 +11879,9 @@
     answerButtonStyleQuestions(p);
 
     // Phase 6: Required checkboxes (acknowledgments, consents)
-    $$('input[type=checkbox][required],input[type=checkbox][aria-required="true"]')
-      .filter(el => isVisible(el) && !el.checked)
-      .forEach(cb => realClick(cb));
+    // v17.94 — declarations only. Every required box used to be ticked, which on a
+    // "which languages do you speak?" list claimed all thirty.
+    await tickConsentBoxes();
 
     await fixPhoneCountryCode();
 
@@ -11698,7 +11949,7 @@
     }
     const stateSelect = $('select[id*="State"],select[id*="Province"],select[name*="state"]');
     if (stateSelect && !hasFieldValue(stateSelect) && p.state) {
-      const opt = $$('option', stateSelect).find(o => o.text.toLowerCase().includes(p.state.toLowerCase()));
+      const opt = optionByText($$('option', stateSelect), p.state);
       if (opt) { setSelectValue(stateSelect, opt.value); }
     }
 
@@ -11912,11 +12163,11 @@
         // Non-binary dropdown → try a value/keyword match instead of forcing yes/no.
         if (idx < 0) {
           const val = guessFieldValue(lbl, p, ctrl);
-          if (val) { const v = val.toLowerCase(); idx = texts.findIndex(t => t.toLowerCase() === v); if (idx < 0) idx = texts.findIndex(t => t.toLowerCase().includes(v)); }
+          if (val) { const v = val.toLowerCase(); const hit = optionByText(opts, v); idx = hit ? opts.indexOf(hit) : -1; }
         }
         if (idx >= 0 && opts[idx]) { realClick(opts[idx]); await sleep(200); }
         else { // close the abandoned menu with Escape (a re-click can just re-open it)
-          try { ctrl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true })); document.body.click(); } catch (_) {}
+          try { escapeList(ctrl); document.body.click(); } catch (_) {}
           await sleep(100);
         }
       } catch (_) {}
@@ -11930,6 +12181,7 @@
     for (const ta of $$('textarea').filter(el => isVisible(el) && !el.value?.trim())) {
       const lbl = getLabel(ta) || '';
       if (/cover/i.test(lbl)) continue; // handled above
+      if (isLinkBox(lbl)) { const u = guessFieldValue(lbl, p, ta); if (u) { ta.focus({ preventScroll: true }); nativeSet(ta, u); await sleep(80); } continue; }
       let val = findSavedResponseMatch(getFullQuestionText(ta)) || getLearnedAnswer(lbl, ta, true);
       /* v17.85 — a question with a known answer (salary expectations, notice
          period, right to work) gets that answer. On Workable every one of them
@@ -11984,7 +12236,7 @@
         const val = guessFieldValue(lbl, p, field);
         if (!val) continue;
         if (field.tagName === 'SELECT') {
-          const opt = $$('option', field).find(o => o.text.toLowerCase().includes(val.toLowerCase()));
+          const opt = selectOptionForQuestion(field, lbl, p) || optionByText($$('option', field), val);
           if (opt) { setSelectValue(field, opt.value); }
         } else { field.focus({ preventScroll: true }); nativeSet(field, val); }
         await sleep(80);
@@ -12008,6 +12260,7 @@
       if (submitBtn && isVisible(submitBtn)) {
         LOG('Indeed: clicking Submit');
         await sleep(500);
+        markSubmitAttempt();
         realClick(submitBtn);
         await sleep(scaled(3000, 1500));
         break;
@@ -12079,7 +12332,7 @@
         // then value/keyword fallback — applied uniformly across every ATS handler.
         const gv = guessFieldValue(lbl, p, inp);
         const opt = selectOptionForQuestion(inp, lbl, p)
-          || (gv ? $$('option', inp).find(o => o.text.toLowerCase().includes(gv.toLowerCase())) : null);
+          || (gv ? optionByText($$('option', inp), gv) : null);
         if (opt) { setSelectValue(inp, opt.value); }
         await sleep(80);
         continue;
@@ -12290,7 +12543,7 @@
         // then value/keyword fallback — applied uniformly across every ATS handler.
         const gv = guessFieldValue(lbl, p, inp);
         const opt = selectOptionForQuestion(inp, lbl, p)
-          || (gv ? $$('option', inp).find(o => o.text.toLowerCase().includes(gv.toLowerCase())) : null);
+          || (gv ? optionByText($$('option', inp), gv) : null);
         if (opt) { setSelectValue(inp, opt.value); }
         await sleep(80);
         continue;
@@ -12347,7 +12600,7 @@
         const el = $(sel.trim());
         if (!el || hasFieldValue(el)) continue;
         if (el.tagName === 'SELECT') {
-          const opt = $$('option', el).find(o => o.text.toLowerCase().includes(val.toLowerCase()) || /prefer not|decline/i.test(o.text));
+          const opt = optionByText($$('option', el), val) || $$('option', el).find(o => /prefer not|decline|not wish|not to (say|answer|disclose)/i.test(o.text));
           if (opt) { setSelectValue(el, opt.value); }
         } else { el.focus({ preventScroll: true }); nativeSet(el, val); }
         await sleep(80);
@@ -12382,7 +12635,7 @@
         // then value/keyword fallback — applied uniformly across every ATS handler.
         const gv = guessFieldValue(lbl, p, inp);
         const opt = selectOptionForQuestion(inp, lbl, p)
-          || (gv ? $$('option', inp).find(o => o.text.toLowerCase().includes(gv.toLowerCase())) : null);
+          || (gv ? optionByText($$('option', inp), gv) : null);
         if (opt) { setSelectValue(inp, opt.value); }
         await sleep(80);
         continue;
@@ -12423,7 +12676,7 @@
         // then value/keyword fallback — applied uniformly across every ATS handler.
         const gv = guessFieldValue(lbl, p, inp);
         const opt = selectOptionForQuestion(inp, lbl, p)
-          || (gv ? $$('option', inp).find(o => o.text.toLowerCase().includes(gv.toLowerCase())) : null);
+          || (gv ? optionByText($$('option', inp), gv) : null);
         if (opt) { setSelectValue(inp, opt.value); }
         await sleep(80);
         continue;
@@ -12474,7 +12727,7 @@
         // then value/keyword fallback — applied uniformly across every ATS handler.
         const gv = guessFieldValue(lbl, p, inp);
         const opt = selectOptionForQuestion(inp, lbl, p)
-          || (gv ? $$('option', inp).find(o => o.text.toLowerCase().includes(gv.toLowerCase())) : null);
+          || (gv ? optionByText($$('option', inp), gv) : null);
         if (opt) { setSelectValue(inp, opt.value); }
         await sleep(80);
         continue;
@@ -12633,7 +12886,7 @@
         const val = guessFieldValue(lbl, p, field);
         if (!val) continue;
         if (field.tagName === 'SELECT') {
-          const opt = $$('option', field).find(o => o.text.toLowerCase().includes(val.toLowerCase()));
+          const opt = selectOptionForQuestion(field, lbl, p) || optionByText($$('option', field), val);
           if (opt) { setSelectValue(field, opt.value); }
         } else {
           field.focus({ preventScroll: true }); nativeSet(field, val);
@@ -13124,7 +13377,7 @@
       if (!val) continue;
 
       if (inp.tagName === 'SELECT') {
-        const opt = selectOptions(inp).find(o => o.text.toLowerCase().includes(val.toLowerCase()));
+        const opt = optionByText(selectOptions(inp), val);
         if (opt) { setSelectValue(inp, opt.value); fixed++; }
       } else {
         inp.focus({ preventScroll: true }); nativeSet(inp, val); fixed++;
@@ -17289,7 +17542,7 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
   function hasApplicationForm() {
     const hasFile = deepAll('input[type=file]').some(isVisible);
     if (hasFile) return true;
-    const fields = deepAll('input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=search]):not([type=checkbox]):not([type=radio]),textarea,select').filter((el) => isVisible(el) && !isJobSearchWidget(el));
+    const fields = deepAll('input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=search]):not([type=checkbox]):not([type=radio]),textarea,select').filter((el) => isVisible(el) && !isJobSearchWidget(el) && !(typeof isNewsletterBox === 'function' && isNewsletterBox(el)));
     return fields.length >= 3;
   }
   /* ── GETTING FROM THE JOB DESCRIPTION INTO THE APPLICATION (every ATS) ──────
@@ -17626,10 +17879,13 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
      ("No Add button found" on Work Experience) and the engine paused. With no
      profile the engine fills every step, so the add-on is told autofill is off
      (ua-switch-gate.js asks this; its files stay unchanged). With a profile it
-     runs as before. */
+     runs as before.
+     v17.94 — every other ATS too: there it still pressed the first "Next" or
+     "Continue" on the page, under this extension's own filler (on a USAJOBS page,
+     a newsletter's Continue). */
   window.__uaSaAddonAllowed = async function () {
     try {
-      if (!isWorkday() || !saEmbedded()) return true;
+      if (!saEmbedded()) return true;
       const sa = await saSettings();
       return !(sa && !sa.hasProfile);
     } catch (_) { return true; }
@@ -17835,12 +18091,35 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
     } catch (_) { return false; }
   }
 
+  /* v17.94 — a "get our updates" box in the page's footer is not a sign-in. On
+     Stripe's job page it was filled with your email and its Continue pressed. */
+  const NEWSLETTER_RE = /newsletter|subscri|mailing.?list|job.?alert|talent.?(community|network)|get (industry )?(insights|updates|news)|stay (in touch|up to date|informed)|keep me (posted|updated)/i;
+  function inNewsletterForm(btn) {
+    try {
+      if (!btn || !/^(BUTTON|INPUT|A)$/.test(btn.tagName) || /^(checkbox|radio)$/i.test(btn.type || '')) return false;
+      const f = btn.closest('form');
+      const box = f && f.querySelector('input[type=email],input[type=text]');
+      return !!box && isNewsletterBox(box);
+    } catch (_) { return false; }
+  }
+  function isNewsletterBox(el) {
+    try {
+      if (!el || !el.closest) return false;
+      if (!/^(email|text|url|search|)$/i.test(el.type || '')) return false;
+      const f = el.closest('form');
+      // An application has more than a few boxes, whatever its text mentions.
+      if (f && f.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]),select,textarea').length > 4) return false;
+      if (NEWSLETTER_RE.test([el.id, el.name, safeClass(el), el.placeholder, getLabel(el)].join(' '))) return true;
+      if (f && !f.querySelector('input[type=password]') && NEWSLETTER_RE.test([f.id, safeClass(f), f.getAttribute('action') || '', (f.textContent || '').slice(0, 300)].join(' '))) return true;
+      return !!el.closest('footer,[role="contentinfo"]') && !(f && f.querySelector('input[type=password]'));
+    } catch (_) { return false; }
+  }
   function looksLikeAuthPage() {
     // The URL is the ATS telling us sign-in is done. It outranks any field.
     if (pastTheApplyStep()) return false;
     if (authPasswordFields().length) return true;
     const email = authEmailField();
-    if (!email) return false;
+    if (!email || isNewsletterBox(email)) return false;
     let copy = '';
     try { copy = (document.body && document.body.innerText || '').slice(0, 3000); } catch (_) {}
     /* iCIMS serves its form inside #icims_content_iframe and opens the account
@@ -19141,7 +19420,7 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
         triggerMouse(f.el);
         await sleep(450);
         stale = comboShowsNoResults(f.host);
-        if (!stale) { try { f.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true })); } catch (_) {} }
+        if (!stale) { try { escapeList(f.el); } catch (_) {} }
       }
       if (!stale) continue;
       try { nativeSet(f.el, ''); } catch (_) {}
@@ -19396,7 +19675,14 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
        Avature, JPMorgan → Oracle) to the right driver instead of the generic
        fallback. Host/route tests win where they match, because they are the more
        confident evidence; the fingerprint fills in the rest. */
-    const platform = detectATS();
+    let platform = detectATS();
+    /* v17.94 — Stripe's own page draws the Greenhouse form a few seconds after it
+       opens. Read too early the page was "Career", and the generic pass worked on
+       its newsletter box instead of the application. */
+    if ((!platform || platform === 'Career') && !hasApplicationForm()) {
+      await withBusy('waiting for the application form', () => waitUntil(() => hasApplicationForm() || !!detectATSByDom(), 7000, 300));
+      platform = detectATS();
+    }
     if (isWorkday() || platform === 'Workday') await workdayAutomation();
     else if (isAmazonJobs() || platform === 'Amazon Jobs') await amazonJobsAutomation();
     else if (/greenhouse\.io|boards\.greenhouse/i.test(url) || platform === 'Greenhouse' || platform === 'Greenhouse EU') await greenhouseAutomation();

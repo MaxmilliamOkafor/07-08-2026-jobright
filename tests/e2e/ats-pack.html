@@ -1,0 +1,50 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Senior Data Engineer | Acme</title>
+<style>body{font-family:sans-serif;max-width:720px;margin:20px auto}.row{margin:12px 0}label{display:block;font-weight:600}input[type=text],input[type=email],input[type=tel],select,textarea{width:100%;padding:6px;box-sizing:border-box}.err{color:#c00}.btn{display:inline-block;padding:10px;background:#246;color:#fff}</style></head>
+<body><!-- One application form drawn the way each platform names and splits it (tests/e2e/ats-pack.js picks the host).
+     Traps seen on live forms: "Female" before "Male", one label over several address boxes, "Yes" before "No" on
+     sponsorship, a newsletter box, a Submit that is only a link, and a page that stays put after Submit. -->
+<h1>Senior Data Engineer</h1><div id="app"></div>
+<footer><form class="newsletter-signup" onsubmit="window.__bad('newsletter signed up');return false"><label for="nl">Get job alerts and updates</label><input type="email" id="nl" name="newsletter_email"><button>Continue</button></form></footer>
+<script>
+const H = location.hostname;
+const P = [
+  { re: /taleo/, id: 'FirstName LastName Email PhoneNumber Address City ZipCode Country State'.split(' '), steps: 2, next: ['input', 'Save and Continue'], submit: ['input', 'Submit'] },
+  { re: /indeed/, id: 'first last email phone address city zip country state'.split(' '), steps: 3, wrap: 'ia-Questions-item', next: ['button', 'Continue', 'ia-continueButton'], submit: ['button', 'Submit your application', 'ia-submitButton'] },
+  { re: /workforcenow/, id: 'firstName lastName email phone address city postalCode country state'.split(' '), steps: 1, next: ['button', 'Next'], submit: ['button', 'Submit Application'] },
+  { re: /myjobs\.adp/, id: 'gn fn em ph st ct pc cn rg'.split(' '), steps: 3, next: ['button', 'Next'], submit: ['button', 'Submit'] },
+  { re: /avature/, id: '101 102 103 104 105 106 107 108 109'.split(' '), steps: 2, next: ['input', 'Next'], submit: ['input', 'Submit'] },
+  { re: /applytojob/, id: 'first_name last_name email phone address city zip country state'.split(' '), steps: 1, joined: true, submit: ['a', 'Submit Application', 'btn'] },
+  { re: /./, id: 'first_name last_name email phone address city postal_code country state'.split(' '), steps: 1, next: ['button', 'Next'], submit: ['button', 'Submit application'] },
+].find((x) => x.re.test(H));
+const [fn, ln, em, ph, ad, ct, zp, co, stt] = P.id;
+const sel = (n, l, o, req = true) => `<div class="row ${P.wrap || 'form-group'}"><label for="${n}">${l}${req ? ' *' : ''}</label><select id="${n}" name="${n}" ${req ? 'required' : ''}><option value="">Select...</option>${o.map((x, i) => `<option value="${i + 1}">${x}</option>`).join('')}</select></div>`;
+const txt = (n, l, t = 'text', req = true) => `<div class="row ${P.wrap || 'form-group'}"><label for="${n}">${l}${req ? ' *' : ''}</label><input type="${t}" id="${n}" name="${n}" ${req ? 'required' : ''}></div>`;
+const rad = (n, l) => `<fieldset class="row ${P.wrap || 'form-group'}"><legend>${l} *</legend><label><input type="radio" name="${n}" value="Yes" required> Yes</label><label><input type="radio" name="${n}" value="No"> No</label></fieldset>`;
+const address = P.joined ? `<div class="row form-group"><label for="${ad}">Address</label><input type="text" id="${ad}" name="${ad}" placeholder="Address"><input type="text" id="${ct}" name="${ct}" placeholder="City"><input type="text" id="${zp}" name="${zp}" placeholder="Postal"></div>` : txt(ad, 'Street address') + txt(ct, 'City') + txt(zp, 'Postal code');
+const A = txt(fn, 'First Name') + txt(ln, 'Last Name') + txt(em, 'Email address', 'email') + txt(ph, 'Phone number', 'tel') + address + sel(co, 'Country', ['Ukraine', 'United Arab Emirates', 'United Kingdom', 'United States Minor Outlying Islands', 'United States of America']);
+const B = `<div class="row"><label for="cv">Resume/CV *</label><input type="file" id="cv" name="cv" required></div>` + rad('auth', 'Are you legally authorised to work in the country where this job is based?') + rad('spon', 'Will you now or in the future require our support with your work authorization?') +
+  sel('years', 'How many years of professional experience do you have?', ['0-2 years', '3-5 years', '6-10 years', '11-15 years']) + sel('hear', 'How did you hear about us?', ['Career fair', 'LinkedIn', 'Referral']) + txt('ref', 'Has someone at Acme referred you for this role? If so, please give their name', 'text', false);
+const C = sel('eeo_gender', 'Gender', ['Female', 'Male', 'Decline to self-identify'], false) + sel('eeo_vet', 'Veteran status', ['I am a protected veteran', 'I am not a protected veteran', 'I do not wish to answer'], false) +
+  `<div class="row ${P.wrap || 'form-group'}"><label for="why">Why Acme, and where would you make the biggest difference in this role? *</label><textarea id="why" name="why" required></textarea></div><div class="row"><label><input type="checkbox" id="terms" name="terms" required> I agree to the privacy policy *</label></div><div class="row"><label><input type="checkbox" id="sms" name="sms"> Send me text messages about other jobs</label></div>`;
+const S = P.steps === 1 ? [A + B + C] : P.steps === 2 ? [A, B + C] : [A, B, C];
+const data = {}; let step = 0, sent = 0; window.__bad = (m) => console.log('FX_BAD ' + m);
+const btn = ([t, l, c = 'btn'], id) => t === 'input' ? `<input type="submit" id="${id}" value="${l}">` : t === 'a' ? `<a href="#" id="${id}" class="${c}">${l}</a>` : `<button type="submit" id="${id}" class="${c}">${l}</button>`;
+const draw = () => {
+  document.getElementById('app').innerHTML = `<form id="application" class="application-form" novalidate>${S[step]}<div id="errs" class="err"></div>${step < S.length - 1 ? btn(P.next, 'nextButton') : btn(P.submit, 'submitButton')}</form>`;
+  const f = document.getElementById('application');
+  const go = (e) => {
+    e.preventDefault();
+    const bad = [...f.elements].filter((x) => x.willValidate && !x.checkValidity()).map((x) => x.name);
+    if (bad.length) { document.getElementById('errs').textContent = 'Please complete the required fields: ' + bad.join(', '); console.log('FX_BLOCKED ' + bad.join(',')); return; }
+    for (const el of f.elements) { if (!el.name || (el.type === 'radio' && !el.checked)) continue; data[el.name] = el.type === 'file' ? (el.files[0] ? 'FILE:' + el.files[0].name : '') : el.type === 'checkbox' ? String(el.checked) : el.tagName === 'SELECT' ? (el.value ? el.selectedOptions[0].text : '') : el.value; }
+    if (step < S.length - 1) { step++; setTimeout(draw, 400); return; }
+    sent++; console.log('SUBMITTED ' + JSON.stringify({ sent, ...data }));
+    // The form stays on screen for a moment, as live sites do: a second press is a second application.
+    setTimeout(() => { window.__submitted = data; document.getElementById('app').innerHTML = '<h2>Thank you!</h2><p>Your application has been received.</p>'; }, 1500);
+  };
+  f.addEventListener('submit', go);
+  if (step === S.length - 1 && P.submit[0] === 'a') document.getElementById('submitButton').addEventListener('click', go);
+};
+draw();
+</script></body></html>

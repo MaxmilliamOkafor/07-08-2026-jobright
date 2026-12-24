@@ -85,7 +85,7 @@ console.log('a search button is never the application\'s Submit');
     ok(NOT.test(t), '"' + t + '" is left alone');
   for (const t of ['Submit', 'Submit Application', 'Send application', 'Bewerbung absenden', 'Postuler'])
     ok(!NOT.test(t), '"' + t + '" is still pressed');
-  ok(/if \(submitEnabled\(btn\) && notAnApplicationSubmit\(btn\)\) \{[^\n]*continue; \}\n\s*if \(submitEnabled\(btn\)\) \{ LOG\('Clicking submit:', sel\)/.test(src), 'the selector path checks before pressing');
+  ok(/if \(submitEnabled\(btn\) && notAnApplicationSubmit\(btn\)\) \{[^\n]*continue; \}\n(?:\s*if \(submitEnabled\(btn\) && [^\n]*continue;[^\n]*\n)*\s*if \(submitEnabled\(btn\)\) \{ LOG\('Clicking submit:', sel\)/.test(src), 'the selector path checks before pressing');
   ok(/role="search"/.test(fn(src, 'notAnApplicationSubmit')), 'a button inside a search form is never pressed');
 }
 

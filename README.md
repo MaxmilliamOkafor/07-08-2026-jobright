@@ -5702,6 +5702,43 @@ On 1.28.0, these pass:
 - the leave-page test, 11/11;
 - the DOM units, 26/26, 4/4, 2/2 and 14/14.
 
+## v17.94 — Jobright 1.29.1, and faults found on real application forms (24 Dec 2026)
+
+**Jobright 1.29.1.** Rebased on the new build with `tools/merge-helper-app.js`. Its one visible change:
+Jobright's panel opens expanded on application pages. "Default Plugin View" in Jobright's settings still decides.
+
+**How the faults were found.** The extension was run on 20 live forms (11 platforms) with an invented person and every
+write request refused, so nothing was sent. Platforms that need an account got a practice form each:
+`node tests/e2e/ats-pack.js` (16 platforms: right answers, sent exactly once, nothing signed up to).
+
+Wrong answers fixed
+- Options match on whole words: "Male" picked "Female", "5" picked "15 years".
+- JazzHR: City, State and Postal all received the street address.
+- "Do you have US Citizenship?" was Yes whatever your nationality; permanent residence of a named country likewise.
+- "Why …" questions received a job title; GitHub / portfolio boxes received a paragraph.
+- "How did you first hear about this role?" received your job title.
+- "Will you require our support with your work authorization?" is a sponsorship question: No.
+- "If located in the US, which city and state…" is N/A for people elsewhere.
+- French, German… level questions received your English level.
+- Lever: every required checkbox was ticked, 30 languages included.
+- Optional consents (SMS, WhatsApp, future vacancies) are no longer ticked.
+
+Forms that never got finished
+- Jobvite opens with "Location of residence: Europe / California / all others". Your country is now matched to its region.
+- JazzHR's Submit is a plain link and was not found. Its disability form also needs today's date beside your name.
+- Pop-up forms (bunq): Escape, sent to close a dropdown, closed the whole application.
+- A "Next" that is technically a submit button counted as the final Submit, and each page waited for a confirmation.
+- Pinpoint: the phone box wiped itself (focus is now sent before the value), and a date drawn as Day / Month / Year
+  lists became "1 / – / 1900".
+- Stripe and others that embed Greenhouse late: the newsletter box was filled and pressed instead of the form.
+- "Are you a Singapore permanent resident?" (Lever) was answered Yes, as a right-to-work question. It is now answered
+  from your nationality.
+- SpeedyApply's Workflow Add-on, with no SpeedyApply profile, still pressed the first "Next" / "Continue" on every
+  ATS except Workday, under our own filler. It now stands down everywhere, as on Workday since v17.83.
+- A slow CV upload no longer holds up the other answers; it is waited for before Submit.
+
+Not tested live: platforms behind a login, and SmartRecruiters (bot check). Those ran on practice forms only.
+
 ## v17.93 — nothing private kept, no invented answers, LinkedIn sends once (24 Dec 2026)
 
 From the full audit of v17.91. Each fault was reproduced in a real browser or by running the shipped code first.
