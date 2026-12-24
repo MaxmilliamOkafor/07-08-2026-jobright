@@ -1813,7 +1813,7 @@ eq('and it tags every event with the ATS', /ats: \(typeof detectATS === 'functio
    and trusting a wrong number, so it reports from the one function they all
    funnel through. */
 eq('terminal outcomes are reported from the shared save, not from each exit',
-  /async function saveQ\(\) \{ reportTerminalJobs\(\); await st\.set\(SK\.Q, queue\); \}/.test(src), true);
+  /async function saveQ\(\) \{\s*reportTerminalJobs\(\);/.test(src), true);
 const rtj = body('reportTerminalJobs');
 eq('every terminal status counts, successes included',
   /const TERMINAL = \['done', 'failed', 'timeout', 'skipped'\];/.test(src), true);

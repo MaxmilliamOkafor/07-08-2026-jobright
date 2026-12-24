@@ -77,6 +77,15 @@
   function foreignRunActive() {
     if (Date.now() - foreignAt < 1000) return foreignSeen;
     foreignAt = Date.now(); foreignSeen = false;
+    /* Run markers on <html>: LazyApply (data-lazyapply-run, set from the first
+       moment of its run, "0" after) and OptimHire (data-oh-run, refreshed every
+       3 s while it applies in this tab). Either one fresh = not our page. */
+    try {
+      const h = document.documentElement;
+      const la = Number(h && h.getAttribute('data-lazyapply-run')) || 0;
+      const oh = Number(h && h.getAttribute('data-oh-run')) || 0;
+      if ((la && Date.now() - la < 120000) || (oh && Date.now() - oh < 10000)) { foreignSeen = true; return true; }
+    } catch (_) {}
     try {
       const r = document.evaluate("//*[normalize-space(text())='Automation In Progress']", document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
       for (let i = 0; i < r.snapshotLength; i++) {
@@ -897,6 +906,7 @@
   let queueUseTailor = false; // queue uses plain Autofill by default (see load())
   async function load() {
     queue = (await st.get(SK.Q)) || [];
+    queueBase = queueCopy(queue);
     qActive = (await st.get(SK.QA)) || false;
     qPaused = (await st.get(SK.QP)) || false;
     autoApply = (await st.get(SK.AA)) || false;
@@ -1051,7 +1061,42 @@
       }
     } catch (_) {}
   }
-  async function saveQ() { reportTerminalJobs(); await st.set(SK.Q, queue); }
+  /* v17.93 — what THIS page changed in the queue since it last read or saved it:
+     { set: {id: changed fields}, add: [new jobs], gone: [removed ids], order }.
+     The service worker applies it to the stored queue, one change at a time, so
+     two pages saving at once no longer undo each other. */
+  function queueDiff(before, now) {
+    const was = new Map(before.map((j) => [j.id, j])), ids = new Set(now.map((j) => j.id));
+    const d = { set: {}, add: [], gone: before.filter((j) => !ids.has(j.id)).map((j) => j.id), order: null };
+    for (const j of now) {
+      const o = was.get(j.id);
+      if (!o) { d.add.push(j); continue; }
+      const ch = {};
+      for (const k of new Set([...Object.keys(o), ...Object.keys(j)])) if (JSON.stringify(o[k]) !== JSON.stringify(j[k])) ch[k] = j[k] === undefined ? null : j[k];
+      if (Object.keys(ch).length) d.set[j.id] = ch;
+    }
+    const kept = before.filter((j) => ids.has(j.id)).map((j) => j.id), nowKept = now.filter((j) => was.has(j.id)).map((j) => j.id);
+    if (kept.join('\n') !== nowKept.join('\n') || (d.add.length && was.has((now[now.length - 1] || {}).id))) d.order = now.map((j) => j.id);
+    return d;
+  }
+  const queueDiffEmpty = (d) => !d.add.length && !d.gone.length && !d.order && !Object.keys(d.set).length;
+  let queueBase = [];                  // the queue as this page last read or saved it
+  const queueCopy = (q) => JSON.parse(JSON.stringify(q || []));
+  function sendQueueDiff(diff) {
+    return new Promise((res) => {
+      const t = setTimeout(() => res(false), 4000);
+      try { chrome.runtime.sendMessage({ type: 'UA_Q_CHANGE', diff }, (r) => { void chrome.runtime.lastError; clearTimeout(t); res(!!(r && r.ok)); }); }
+      catch (_) { clearTimeout(t); res(false); }
+    });
+  }
+  async function saveQ() {
+    reportTerminalJobs();
+    const now = queueCopy(queue), diff = queueDiff(queueBase, now);
+    queueBase = now;
+    if (queueDiffEmpty(diff)) return;
+    // Worker out of reach (the extension was just updated): save it here, as before.
+    if (!(await sendQueueDiff(diff))) { LOG('Queue saved from this page: the background worker did not answer'); await st.set(SK.Q, queue); }
+  }
 
   /* Move to the next job in a way the page cannot interrupt.
 
@@ -1123,7 +1168,7 @@
     Object.values(node).forEach(collectEntries);
   }
 
-  /* v17.92 — never kept, whatever page it was typed on: card and bank numbers,
+  /* v17.93 — never kept, whatever page it was typed on: card and bank numbers,
      identity numbers, passwords and one-time codes. By the question, and by the
      value itself for a box whose label does not say what it is. */
   const SECRET_Q_RE = /\bssn\b|social.?(security|insurance)|national insurance|\bpps\b|\bsin (number|no)\b|tax.?(payer)?.?(id|file|number)|pass(word|code|phrase)|\bpin\b|\b(credit|debit|bank|payment|gift)?\s?card.{0,8}(number|no\b|holder)|name on (the )?card|credit.?card|debit.?card|\bcv[vcn]2?\b|security code|card.{0,12}expir|expir.{0,12}card|\bmm ?\/? ?yy\b|routing|sort.?code|\biban\b|\bbic\b|swift.?(code|bic)|account.?(number|no\b)|passport.?(number|no\b)|licen[cs]e.?(number|no\b)|\bid (card )?number|one.?time|\botp\b|verification.?code/i;
@@ -1262,7 +1307,7 @@
       school: str(x.organization), degree: str(x.accreditation), gpa: str(x.gpa),
       start_date: str(x.dates && x.dates.start_date), end_date: str(x.dates && x.dates.completion_date),
     })).filter((x) => x.school);
-    // v17.92 — your skills, in whichever shape Jobright keeps them: experience questions are answered from these.
+    // v17.93 — your skills, in whichever shape Jobright keeps them: experience questions are answered from these.
     {
       const flat = [], walk = (v, d) => {
         if (v == null || d > 4) return;
@@ -1289,7 +1334,12 @@
     }
     return out;
   }
-  try { window.__uaJrProfile = profileFromJobright; window.__uaMergeProfiles = mergeProfiles; } catch (_) {}
+  try {
+    window.__uaJrProfile = profileFromJobright; window.__uaMergeProfiles = mergeProfiles;
+    // Prose for the generators further down: your profile's facts, nothing else.
+    window.__uaProfileFacts = (p) => { try { return profileFactsText(p || _policyProfile || {}); } catch (_) { return ''; } };
+    window.__uaProfileCover = (p, opts) => { try { return String((p && p.cover_letter) || '').trim() || profileCoverText(p || {}, opts); } catch (_) { return ''; } };
+  } catch (_) {}
 
   /* v17.74 — Workday's "County" is required on Irish addresses (ING, Equinix,
      MSD: LazyApply's 17 Nov log stopped 21 jobs on it). With no county in your
@@ -2147,7 +2197,7 @@
       const id = guessValue(label, p);
       if (id) return refineAnswerForControl(id, label, p, el);
     }
-    // v17.92 — "Do you have a PhD / a CISSP / speak Japanese?": your own answer, else your profile, else left for you.
+    // v17.93 — "Do you have a PhD / a CISSP / speak Japanese?": your own answer, else your profile, else left for you.
     if (looksLikeYesNoQuestion(questionText)) {
       const fc = factClaim(questionText);
       if (fc) {
@@ -2698,7 +2748,7 @@
     return null;
   }
 
-  /* ── v17.92 claims begin ── */
+  /* ── v17.93 claims begin ── */
   /* A Yes that states a FACT about you — a degree, a certificate, a licence, a
      clearance, a citizenship, a language, experience with a named tool — is
      given only when your profile shows it. The decider used to end in "Yes to
@@ -2937,7 +2987,7 @@
     if (!c || (!/^(us-person|citizen|clearance)/.test(c.topic) && workAuthorisationAnswer(q))) return null;
     return profileClaimAnswer(q, _policyProfile);
   }
-  /* ── v17.92 claims end ── */
+  /* ── v17.93 claims end ── */
 
   // Smart Yes/No determination based on question context
   // 'yes' | 'no' | 'eeo' | '' — '' means nothing settles it: never answered with a guess.
@@ -3011,7 +3061,7 @@
       return 'no';
     }
 
-    // v17.92 — "Is your notice period less than 3 months?": by your notice period.
+    // v17.93 — "Is your notice period less than 3 months?": by your notice period.
     {
       const np = /notice period\b[^?]{0,30}\b(?:less than|under|shorter than|within|up to|no more than|at most|maximum(?: of)?)\s*(\d+)\s*(day|week|month)/.exec(q);
       const mine = np && /(\d+)\s*(day|week|month)/.exec(String((_policyProfile && _policyProfile.notice_period) || DEFAULTS.notice || '').toLowerCase());
@@ -3042,7 +3092,7 @@
     const shouldSoftNo = softNo.some(r => r.test(q));
     if (shouldSoftNo && !shouldYes) return 'no';
     if (shouldYes) return 'yes';
-    return ''; // v17.92: unknown is unknown. It was 'yes'.
+    return ''; // v17.93: unknown is unknown. It was 'yes'.
   }
 
   // Experience range scoring (7+, 5-7, 3-5, 0-3)
@@ -3192,7 +3242,7 @@
         return '';
       }
     }
-    // v17.92 — a claim about you: a loosely matched saved answer never settles it.
+    // v17.93 — a claim about you: a loosely matched saved answer never settles it.
     {
       const fc = factClaim(questionText);
       if (fc) return (fc === 'yes' && /^(yes|y|true)$/.test(s)) || (fc === 'no' && /^(no|n|false)$/.test(s)) ? saved : '';
@@ -3340,7 +3390,7 @@
 
     // 5. Education level questions
     if (/education.*level|highest.*degree|completed.*degree|level.*education/i.test(questionText)) {
-      // v17.92 — the degree on your profile, not "master" for everyone.
+      // v17.93 — the degree on your profile, not "master" for everyone.
       const own = Math.max(0, ...[p.highest_degree, p.education_level, p.degree].concat((Array.isArray(p.education) ? p.education : []).map((e) => e && e.degree)).map((d) => ownDegreeRank(d)));
       const match = own && radios.find(r => ownDegreeRank(choiceLabel(r)) === own);
       if (match) return commitChoice(match);
@@ -3362,7 +3412,7 @@
       if (bestMatch) return commitChoice(bestMatch);
     }
 
-    // 7. Default: try guessValue match. v17.92: no longer "Yes" when nothing matches.
+    // 7. Default: try guessValue match. v17.93: no longer "Yes" when nothing matches.
     const lbl = getLabel(radios[0]);
     const guess = guessFieldValue(lbl, p, radios[0]);
     if (guess) {
@@ -7707,6 +7757,7 @@
      application, though the page there says nothing about it. */
   const LEVER_APP_ID_RE = /[?&#]LeverAppId=[0-9a-f-]{8,}/i;
   function hardSuccessSignal() {
+    if (typeof _liSentPath === 'string' && _liSentPath && _liSentPath === location.pathname) return true;   // LinkedIn Easy Apply, sent from this page
     if (wdSubmittedUrl(location.href)) return true;
     if (LEVER_APP_ID_RE.test(location.href)) return true;
     const body = document.body?.innerText || '';
@@ -12522,7 +12573,14 @@
     try { return /(^|\.)linkedin\.com$/i.test(location.hostname) && document.documentElement.getAttribute('data-jg-linkedin') === 'on'; }
     catch (_) { return false; }
   }
+  /* v17.93 — the job whose Easy Apply went out from this page. LinkedIn closes the
+     dialog and the listing keeps its Easy Apply button for a moment, which the
+     page walk pressed again: the same application was sent twice. */
+  let _liSentPath = '';
+  const LI_SENT_RE = /\bapplication (was |has been )?(sent|submitted)\b/i;
+  // true when it worked in the Easy Apply dialog, so nothing else should press buttons on this page.
   async function linkedinEasyApply() {
+    if (_liSentPath && _liSentPath === location.pathname) { LOG('LinkedIn: already applied to this job'); return true; }
     if (jobGenieOwnsLinkedIn()) { LOG('LinkedIn Easy Apply: Job Genie is driving Easy Apply on this page — standing down'); return; }
     LOG('LinkedIn Easy Apply automation starting...');
     // Click the Easy Apply button if on a job listing
@@ -12533,15 +12591,36 @@
       await sleep(scaled(2000, 1000));
     }
     // Wait for the modal form
-    const modal = await waitFor('.jobs-easy-apply-modal,.jobs-easy-apply-content,[class*="easy-apply"],.artdeco-modal', 8000);
+    const MODAL_SEL = '.jobs-easy-apply-modal,.jobs-easy-apply-content,[class*="easy-apply"],.artdeco-modal';
+    let modal = await waitFor(MODAL_SEL, 8000);
     if (!modal) { LOG('LinkedIn Easy Apply modal not found'); return; }
     await sleep(scaled(1500, 750));
 
     // LinkedIn Easy Apply has multiple pages — loop through them
-    const MAX_STEPS = 8;
+    const MAX_STEPS = 12;
+    // v17.93 — a step still showing the same questions after two presses is refusing an answer: stop there.
+    let lastStep = '', same = 0;
     for (let step = 1; step <= MAX_STEPS; step++) {
       LOG(`LinkedIn Easy Apply: step ${step}`);
       await sleep(scaled(1000, 500));
+      // LinkedIn may draw a new dialog for each step: work in the one on screen.
+      if (!modal.isConnected) {
+        modal = $$(MODAL_SEL).find(isVisible);
+        if (!modal) { LOG('LinkedIn: the dialog has closed'); return true; }
+      }
+      const sig = $$('h3,label,legend', modal).filter(isVisible).map((n) => (n.textContent || '').trim()).join('|').slice(0, 600);
+      same = sig && sig === lastStep ? same + 1 : 0;
+      lastStep = sig;
+      if (same >= 2) {
+        LOG('LinkedIn: this step will not move on — a question on it needs you');
+        reportUnansweredQuestions('on LinkedIn Easy Apply');
+        return true;
+      }
+      // Your CV, when this step has an empty upload box and no CV is chosen yet.
+      if ($$('input[type=file]', modal).some((i) => !(i.files && i.files.length)) &&
+          !modal.querySelector('[class*="document-upload"] input[type=radio]:checked,[aria-label*="Deselect resume" i]')) {
+        try { await attachResume(); } catch (e) { LOG('LinkedIn: the CV could not be attached', e && e.message); }
+      }
 
       // Fill visible fields
       const p = await getProfile();
@@ -12574,7 +12653,7 @@
           return guess && t.includes(guess.toLowerCase());
         });
         if (match) realClick(match);
-        else answerKnockoutRadioGroup(radios, radios[0].closest('fieldset,[data-test-form-builder-radio-button-form-component],[role="radiogroup"]') || radios[0].parentElement, p);   // v17.92: was always Yes
+        else answerKnockoutRadioGroup(radios, radios[0].closest('fieldset,[data-test-form-builder-radio-button-form-component],[role="radiogroup"]') || radios[0].parentElement, p);   // v17.93: was always Yes
       }
 
       // Look for Next / Review / Submit
@@ -12585,12 +12664,17 @@
       if (submitBtn && isVisible(submitBtn)) {
         LOG('LinkedIn: clicking Submit');
         await sleep(500);
+        markSubmitAttempt();
         realClick(submitBtn);
-        await sleep(scaled(2000, 1000));
+        // Sent when LinkedIn says so, or the dialog it was in has closed.
+        const said = () => $$('.artdeco-modal,.artdeco-toast-item,[role="dialog"],[role="alert"]').some((d) => LI_SENT_RE.test(d.textContent || ''));
+        const stillOpen = () => $$(MODAL_SEL).some((d) => isVisible(d) && d.querySelector('button[aria-label*="Submit" i]'));
+        if (await waitUntil(() => said() || !stillOpen(), 12000, 300)) { _liSentPath = location.pathname; LOG('LinkedIn: application sent'); }
+        else LOG('LinkedIn: Submit pressed, no confirmation shown');
         // Check for success
         const dismiss = modal.querySelector('button[aria-label*="Dismiss" i],button[data-control-name="close_artdeco_modal"]');
         if (dismiss) { LOG('LinkedIn: Application submitted successfully!'); realClick(dismiss); }
-        return;
+        return true;
       }
       if (reviewBtn && isVisible(reviewBtn)) {
         LOG('LinkedIn: clicking Review');
@@ -12613,6 +12697,7 @@
       LOG('LinkedIn: No next/submit button found — stopping');
       break;
     }
+    return true;
   }
 
   // ===================== RESUME/FILE UPLOAD AUTOMATION =====================
@@ -14155,10 +14240,14 @@
       // Fresh read-modify-write on ua_q: parallel job tabs each hold their own copy of
       // the array, so writing the whole local copy would clobber sibling results.
       try {
-        const q = (await st.get(SK.Q)) || [];
-        const j = q.find(x => x.id === c.id);
-        if (j) Object.assign(j, patch);
-        await st.set(SK.Q, q);
+        // v17.93: through the worker's one queue writer; written here only if it does not answer.
+        if (!(await sendQueueDiff({ set: { [c.id]: patch }, add: [], gone: [], order: null }))) {
+          const q = (await st.get(SK.Q)) || [];
+          const j = q.find(x => x.id === c.id);
+          if (j) Object.assign(j, patch);
+          await st.set(SK.Q, q);
+        }
+        { const b = queueBase.find((x) => x.id === c.id); if (b) Object.assign(b, patch); }
       } catch (_) {}
       if (status === 'done' || status === 'failed') {
         try { await recordApplication(c.url, c.title, status === 'done' ? 'applied' : 'failed', c.jobBoard, patch.duration); } catch (_) {}
@@ -19313,7 +19402,7 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
     else if (/greenhouse\.io|boards\.greenhouse/i.test(url) || platform === 'Greenhouse' || platform === 'Greenhouse EU') await greenhouseAutomation();
     else if (/lever\.co|jobs\.lever/i.test(url) || platform === 'Lever') await leverAutomation();
     else if (/icims\.com/i.test(url) || platform === 'iCIMS') await icimsAutomation();
-    else if (/linkedin\.com.*\/jobs/i.test(url)) await linkedinEasyApply();
+    else if (/linkedin\.com.*\/jobs/i.test(url)) { if (await linkedinEasyApply()) return; }
     else if (/ashbyhq\.com/i.test(url) || platform === 'Ashby') await ashbyAutomation();
     else if (/bamboohr\.com/i.test(url) || platform === 'BambooHR') await bamboohrAutomation();
     else if (isSmartRecruiters() || platform === 'SmartRecruiters') await smartRecruitersAutomation();
@@ -19825,7 +19914,6 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
     { keywords: ['right', 'work', 'uk'], response: 'Yes' },
     { keywords: ['right', 'work', 'eu'], response: 'Yes' },
     { keywords: ['work', 'permit', 'valid'], response: 'Yes' },
-    { keywords: ['citizen', 'permanent', 'resident'], response: 'Yes' },
     { keywords: ['visa', 'status'], response: 'Authorized to work without sponsorship' },
 
     // ===== SPONSORSHIP =====
@@ -19924,50 +20012,24 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
     // ===== EDUCATION =====
     { keywords: ['highest', 'degree'], response: "Master's Degree" },
     { keywords: ['education', 'level'], response: "Master's Degree" },
-    { keywords: ['completed', 'degree'], response: 'Yes' },
-    { keywords: ['graduated', 'college'], response: 'Yes' },
     { keywords: ['high', 'school', 'diploma'], response: 'Yes' },
     { keywords: ['field', 'study'], response: 'Computer Science' },
     { keywords: ['major'], response: 'Computer Science' },
-    { keywords: ['gpa'], response: '3.90' },
 
     // ===== EXPERIENCE =====
     { keywords: ['years', 'experience'], response: '9' },
     { keywords: ['years', 'professional', 'experience'], response: '9' },
     { keywords: ['total', 'years', 'experience'], response: '9' },
     { keywords: ['relevant', 'experience'], response: '9 years' },
-        { keywords: ['leadership', 'experience'], response: 'Yes' },
 
     // ===== SKILLS / PROFICIENCY =====
     { keywords: ['english', 'proficiency'], response: 'Fluent' },
     { keywords: ['english', 'speak'], response: 'Fluent' },
     { keywords: ['english', 'write'], response: 'Fluent' },
-    { keywords: ['language', 'proficiency'], response: 'Fluent' },
-    { keywords: ['technical', 'proficiency'], response: 'Advanced' },
-    { keywords: ['skill', 'level'], response: 'Advanced' },
     { keywords: ['proficient', 'microsoft', 'office'], response: 'Yes' },
     { keywords: ['proficient', 'excel'], response: 'Yes' },
     { keywords: ['proficient', 'google', 'suite'], response: 'Yes' },
 
-    // ===== TECH STACK YES/NO =====
-    { keywords: ['python', 'experience'], response: 'Yes' },
-    { keywords: ['java', 'experience'], response: 'Yes' },
-    { keywords: ['javascript', 'experience'], response: 'Yes' },
-    { keywords: ['typescript', 'experience'], response: 'Yes' },
-    { keywords: ['react', 'experience'], response: 'Yes' },
-    { keywords: ['node', 'experience'], response: 'Yes' },
-    { keywords: ['aws', 'experience'], response: 'Yes' },
-    { keywords: ['azure', 'experience'], response: 'Yes' },
-    { keywords: ['gcp', 'experience'], response: 'Yes' },
-    { keywords: ['docker', 'experience'], response: 'Yes' },
-    { keywords: ['kubernetes', 'experience'], response: 'Yes' },
-    { keywords: ['terraform', 'experience'], response: 'Yes' },
-    { keywords: ['sql', 'experience'], response: 'Yes' },
-    { keywords: ['linux', 'experience'], response: 'Yes' },
-    { keywords: ['git', 'experience'], response: 'Yes' },
-    { keywords: ['agile', 'experience'], response: 'Yes' },
-    { keywords: ['scrum', 'experience'], response: 'Yes' },
-    { keywords: ['ci', 'cd', 'experience'], response: 'Yes' },
 
     // ===== CONSENT / AGREEMENTS =====
     { keywords: ['agree', 'terms'], response: 'Yes' },
@@ -19999,8 +20061,6 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
         { keywords: ['anything', 'else', 'share'], response: 'Thank you for considering my application. I am very enthusiastic about this opportunity and am confident my skills and experience match what you are looking for.' },
 
     // ===== CERTIFICATIONS =====
-    { keywords: ['professional', 'certifications'], response: 'AWS Certified Solutions Architect – Professional, Certified Kubernetes Administrator (CKA)' },
-    { keywords: ['driver', 'license', 'valid'], response: 'Yes' },
     
     // ===== PREFERRED CONTACT =====
     { keywords: ['preferred', 'contact', 'method'], response: 'Email' },
@@ -20009,7 +20069,7 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
 
   // Corrections for answers an earlier seed wrote into storage (v1.5.4). Only entries still
   // holding the old seeded value are touched, so anything you edited yourself is kept.
-  const SEED_FIXES = [{"sig": "available|start", "old": "Immediately", "new": "1 month's notice"}, {"sig": "available|start", "old": "1 month notice", "new": "1 month's notice"}, {"sig": "start|when|work", "old": "Within 2 weeks", "new": "Within 1 month"}, {"sig": "date|earliest|start", "old": "Immediately", "new": "1 month from offer"}, {"sig": "notice|period", "old": "2 weeks", "new": "1 month"}, {"sig": "days|notice|required", "old": "14", "new": "30"}, {"sig": "can|immediately|start", "old": "Yes", "new": "No"}, {"sig": "desired|salary", "old": "80000", "new": "60000"}, {"sig": "expected|salary", "old": "80000", "new": "60000"}, {"sig": "expectation|salary", "old": "80000", "new": "60000"}, {"sig": "minimum|salary", "old": "70000", "new": null}, {"sig": "current|salary", "old": "75000", "new": "50000"}, {"sig": "hourly|rate", "old": "40", "new": null}, {"sig": "degree|highest", "old": "Bachelor's Degree", "new": "Master's Degree"}, {"sig": "education|level", "old": "Bachelor's Degree", "new": "Master's Degree"}, {"sig": "gpa", "old": "3.6", "new": "3.90"}, {"sig": "experience|years", "old": "7", "new": "9"}, {"sig": "experience|professional|years", "old": "7", "new": "9"}, {"sig": "experience|total|years", "old": "7", "new": "9"}, {"sig": "experience|relevant", "old": "7 years", "new": "9 years"}, {"sig": "experience|management", "old": "3 years", "new": null}, {"sig": "certifications|professional", "old": "AWS Certified Solutions Architect, Certified Scrum Master", "new": "AWS Certified Solutions Architect – Professional, Certified Kubernetes Administrator (CKA)"}, {"sig": "clearance|security", "old": "None", "new": null}, {"sig": "additional|information", "old": "I am available to start within two weeks and am fully authorized to work without sponsorship. I am happy to provide references or complete any assessments as needed.", "new": null}];
+  const SEED_FIXES = [{"sig": "available|start", "old": "Immediately", "new": "1 month's notice"}, {"sig": "available|start", "old": "1 month notice", "new": "1 month's notice"}, {"sig": "start|when|work", "old": "Within 2 weeks", "new": "Within 1 month"}, {"sig": "date|earliest|start", "old": "Immediately", "new": "1 month from offer"}, {"sig": "notice|period", "old": "2 weeks", "new": "1 month"}, {"sig": "days|notice|required", "old": "14", "new": "30"}, {"sig": "can|immediately|start", "old": "Yes", "new": "No"}, {"sig": "desired|salary", "old": "80000", "new": "60000"}, {"sig": "expected|salary", "old": "80000", "new": "60000"}, {"sig": "expectation|salary", "old": "80000", "new": "60000"}, {"sig": "minimum|salary", "old": "70000", "new": null}, {"sig": "current|salary", "old": "75000", "new": "50000"}, {"sig": "hourly|rate", "old": "40", "new": null}, {"sig": "degree|highest", "old": "Bachelor's Degree", "new": "Master's Degree"}, {"sig": "education|level", "old": "Bachelor's Degree", "new": "Master's Degree"}, {"sig": "gpa", "old": "3.6", "new": "3.90"}, {"sig": "experience|years", "old": "7", "new": "9"}, {"sig": "experience|professional|years", "old": "7", "new": "9"}, {"sig": "experience|total|years", "old": "7", "new": "9"}, {"sig": "experience|relevant", "old": "7 years", "new": "9 years"}, {"sig": "experience|management", "old": "3 years", "new": null}, {"sig": "certifications|professional", "old": "AWS Certified Solutions Architect, Certified Scrum Master", "new": null}, {"sig": "clearance|security", "old": "None", "new": null}, {"sig": "additional|information", "old": "I am available to start within two weeks and am fully authorized to work without sponsorship. I am happy to provide references or complete any assessments as needed.", "new": null}];
   async function seedOnce() {
     try {
       const flag = await new Promise(r => chrome.storage.local.get(SEEDED_FLAG, d => r(d[SEEDED_FLAG])));
@@ -20052,83 +20112,56 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
   'use strict';
   const LOG = (...a) => console.log('[UA-STAR]', ...a);
 
-  // Rich STAR-format responses for common behavioral / situational questions.
+  /* v17.93 — how you work, in general terms. These used to be invented stories
+     ("reduced our P1 incident rate by 60%", "sprint completion rose from 65% to
+     92%") sent in your name. No event, figure or result is made up any more; the
+     two marked __…__ are written from your own profile, or left for you. */
   // Triggered when a textarea's label contains matching phrases.
   const STAR = [
     { match: /tell.*time.*(you|when).*(conflict|disagreement)|conflict.*(team|coworker|colleague|manager)/i,
-      answer: `Situation: On a cross-functional project, an engineer and a product manager disagreed on the delivery approach for a key feature — the engineer wanted a complete refactor, the PM wanted an incremental release.
-Task: As the senior on the team, I needed to unblock the decision without the tension escalating.
-Action: I scheduled a short meeting, asked each side to list their non-negotiables, and whiteboarded a hybrid plan that shipped the incremental version first and scheduled the refactor for the next quarter.
-Result: We shipped on time, both stakeholders felt heard, and the refactor was completed six weeks later with a 30% performance improvement.` },
+      answer: `When colleagues disagree, I first make sure I understand what each person is trying to protect, then bring the discussion back to the shared goal and the facts we can check. I prefer a short conversation to a long thread, I look for the smallest option both sides can support, and I write down what we agreed so it stays agreed.` },
 
     { match: /tell.*(failure|failed|mistake)|time.*(failed|mistake)/i,
-      answer: `Situation: Early in my career I shipped a change to production that caused a brief outage for a subset of users because I under-tested an edge case.
-Task: I owned the rollback and the post-mortem.
-Action: I reverted immediately, documented the root cause transparently, and proposed a new pre-deploy checklist plus automated regression tests for that area.
-Result: The fix was deployed within the hour, the checklist became a team standard, and no similar incident has occurred since. It taught me the value of systematic pre-deploy validation.` },
+      answer: `When something I did goes wrong, I say so early, put it right or limit the effect first, and only then look at the cause. I write down what happened without blaming anyone and change something concrete, such as a check, a test or a step in the process, so the same mistake is harder to repeat.` },
 
     { match: /tell.*(challenging|difficult|hard).*(project|problem|task)|most.*challenging/i,
-      answer: `Situation: I led the migration of a legacy monolith to a set of services while the product was still actively growing.
-Task: Deliver the migration without customer-visible regressions under a six-month deadline.
-Action: I broke the work into verifiable phases, introduced feature flags for safe rollouts, wrote a migration runbook, and ran bi-weekly risk reviews.
-Result: We completed the migration on schedule, deployment frequency improved 4x, and incident rate dropped by 40%.` },
+      answer: `With a difficult piece of work I start by separating what is known from what is assumed. I break it into parts that can be checked one at a time, take the riskiest part first, and keep the people who depend on it informed as things change, so problems show up while there is still time to act.` },
 
     { match: /tell.*(lead|led).*team|leadership.*example|demonstrate.*leadership/i,
-      answer: `Situation: Our team was missing sprint goals consistently due to unclear prioritization and long code-review turnaround.
-Task: Restore delivery predictability without hiring.
-Action: I introduced a weekly prioritization huddle, set a 24-hour review SLA, and paired each junior engineer with a senior reviewer.
-Result: Sprint completion rose from 65% to 92% over two quarters and engineer satisfaction improved in the next survey.` },
+      answer: `I lead by making priorities clear, agreeing who owns what, and removing whatever is in people's way. I ask for opinions before deciding, explain the reason once a decision is made, give feedback privately and soon, and make sure credit goes to the people who did the work.` },
 
     { match: /tight.*deadline|under.*pressure|met.*deadline/i,
-      answer: `Situation: A customer-visible compliance deadline was moved up by three weeks mid-quarter.
-Task: Ship the required changes without compromising quality.
-Action: I re-scoped the work into a minimum compliant release, pulled in a second engineer, and negotiated a freeze on non-critical tickets for two weeks.
-Result: We delivered two days early, passed the audit, and the deferred tickets were resumed without impact.` },
+      answer: `Under a tight deadline I agree first what has to be delivered and what can wait. I work on the parts that carry the most risk early, avoid taking on unrelated work, and tell people as soon as I see a date in danger, along with the options, instead of waiting until it has slipped.` },
 
     { match: /worked.*(difficult|challenging).*(person|stakeholder|customer)/i,
-      answer: `Situation: A senior stakeholder was frustrated with how requirements were being translated into technical decisions.
-Task: Rebuild trust and deliver what was actually needed.
-Action: I scheduled a one-on-one, asked open questions to understand the underlying goals, shared a written summary of what I heard, and proposed a lightweight weekly sync.
-Result: Requirements clarified, the next two releases hit his acceptance criteria on the first review, and the weekly sync became a model for other teams.` },
+      answer: `When a working relationship is difficult, I start by listening, because there is usually a reasonable concern behind it. I repeat back what I heard, agree what each of us will do next, and keep contact regular and factual. I stay polite, and I keep the focus on the work and not the person.` },
 
     { match: /go.*above.*beyond|extra.*mile|went.*beyond/i,
-      answer: `Situation: Production had a silent data-quality issue no ticket existed for — only flagged by a single customer.
-Task: Nobody had capacity; I chose to investigate on my own initiative.
-Action: I instrumented the pipeline, found a race condition, wrote a reproducible test, and shipped a fix plus a monitoring alert.
-Result: Prevented a potentially customer-impacting incident at scale and the new monitor caught two unrelated issues in the following month.` },
+      answer: `If I notice a problem that nobody owns, I look into it far enough to explain it clearly, then either fix it or make sure the right person has what they need. I check that it fits with my agreed priorities first, so helping in one place does not let someone down in another.` },
 
     { match: /disagree.*(manager|supervisor|boss)/i,
-      answer: `Situation: My manager wanted to ship a feature without metrics wired in.
-Task: Ship on time but keep the ability to measure success.
-Action: I proposed a minimal instrumentation layer that added less than a day of work, with clear numbers on risk and payoff.
-Result: Manager agreed, feature shipped on time with metrics that later informed a product pivot.` },
+      answer: `If I disagree with my manager, I say so privately and early, with my reasons and an alternative, and I ask what I might be missing. Once the decision is made I support it fully, whichever way it goes, and raise the point again only if something important has changed.` },
 
     { match: /handle.*ambiguity|ambiguous.*(situation|requirement)|unclear.*requirement/i,
-      answer: `Situation: I was asked to own a new area with no requirements doc and mixed stakeholder expectations.
-Task: Ship something useful within two sprints despite the ambiguity.
-Action: I interviewed stakeholders individually, wrote a one-page assumptions doc, socialized it, and chose the smallest useful slice to build first.
-Result: Delivered a working v1 in three sprints, used actual user feedback to prioritize v2, and the assumptions doc became the team's standard playbook.` },
+      answer: `When requirements are unclear, I write down my assumptions and the open questions, check them with the people who will use the result, and start with a small version that is easy to change. Getting something real in front of people early usually settles more than another round of discussion.` },
 
     { match: /learn.*(new|quickly)|picked.*up.*quickly|unfamiliar.*technology/i,
-      answer: `Situation: I joined a team that used a framework I had not worked with.
-Task: Ramp up and contribute within two weeks.
-Action: I paired with a teammate, built a small internal tool end-to-end as a learning project, read the source code of critical modules, and kept a running notes doc.
-Result: Shipped my first production change in week three and my notes doc became the onboarding guide for the next two hires.` },
+      answer: `To learn something new I start from the official documentation and a small working example, then apply it to a real task as soon as I can. I keep notes, ask specific questions when I am stuck, and ask someone experienced to review my first attempts so that bad habits do not settle in.` },
 
     { match: /prioritiz|multiple.*(project|task|deadline)/i,
-      answer: `I start each week by listing every commitment, tagging each with impact and urgency, and explicitly deciding what not to do. I communicate trade-offs proactively so stakeholders can weigh in before anything slips. On a recent quarter with three parallel initiatives I delivered all three on time by renegotiating scope early and pair-working the highest-risk item with a teammate.` },
+      answer: `I list everything I have committed to, then order it by impact and by when it is needed, and decide openly what will not be done yet. I check that order with the people affected, protect time for the most important item, and review the list whenever something new arrives.` },
 
     { match: /proud.*(achievement|accomplishment)|greatest.*(achievement|accomplishment)/i,
-      answer: `I am most proud of leading a reliability program that reduced our P1 incident rate by 60% over two quarters. I drove the roadmap, negotiated engineering time across three teams, introduced chaos drills, and personally wrote the playbooks. The program became the template for the rest of the organization.` },
+      answer: `__PROUD__` },
 
     { match: /feedback.*(negative|constructive|critical)|criticism.*receive/i,
-      answer: `A senior engineer once told me my code reviews were thorough but too long, which slowed the team. I thanked him, asked for examples, and changed my approach — I now lead with the two or three issues that matter and leave the rest as suggestions. Review turnaround improved and colleagues said the feedback felt more actionable.` },
+      answer: `I treat critical feedback as useful information. I listen without defending myself, ask for an example so that I understand it properly, thank the person, and choose one specific thing to change. Later I go back to them and ask whether they have seen a difference.` },
 
     { match: /motivat|what.*drives.*you/i,
       answer: `I am motivated by solving problems that have real impact on people and by working with teammates I can learn from. Owning the outcome — not just the task — and seeing the downstream effect of a well-built system keeps me engaged.` },
 
     { match: /why.*should.*hire.*you|why.*you.*best.*fit/i,
-      answer: `I bring a rare combination of deep technical skills, a track record of shipping on time, and the communication ability to align stakeholders. I will ramp up quickly, own my work end-to-end, and raise the bar for the team around me.` },
+      answer: `__HIRE__` },
   ];
 
   /* A local setter for this scope. The shared one lives in the main IIFE with
@@ -20185,8 +20218,15 @@ Result: Shipped my first production change in week three and my notes doc became
       if (!label || label.length < 10) continue;
       // Only trigger for longer free-text prompts
       if (ta.tagName === 'TEXTAREA' && (ta.maxLength > 0 && ta.maxLength < 200)) continue;
-      const hit = STAR.find(s => s.match.test(label));
-      if (!hit) continue;
+      const found = STAR.find(s => s.match.test(label));
+      if (!found) continue;
+      const hit = { answer: found.answer };
+      if (/^__/.test(hit.answer)) {
+        const facts = typeof window.__uaProfileFacts === 'function' ? window.__uaProfileFacts() : '';
+        if (!facts) continue;   // nothing in your profile to say: left for you
+        hit.answer = found.answer === '__HIRE__' ? facts + ' I take ownership of my work, communicate clearly and learn quickly, and I would bring that to this role.'
+          : facts + ' I am most proud of the responsibility I have been trusted with in that time, and of the people I have worked with.';
+      }
       if (ta.tagName === 'TEXTAREA') {
         nativeSet(ta, hit.answer);
       } else {
@@ -20291,35 +20331,17 @@ Result: Shipped my first production change in week three and my notes doc became
       const host = location.hostname.replace(/^www\.|^jobs\.|^careers\./, '').split('.')[0];
       ctx.company = host.charAt(0).toUpperCase() + host.slice(1);
     }
-    // Extract keywords from description
-    const descEl = document.querySelector('[class*="description"], [class*="Description"], [data-automation-id*="jobPostingDescription"], .job-description, [class*="job-details"]');
-    const text = (descEl?.textContent || document.body.textContent || '').toLowerCase();
-    const techKeywords = ['python', 'java', 'javascript', 'typescript', 'react', 'node', 'aws', 'azure', 'gcp',
-      'docker', 'kubernetes', 'terraform', 'sql', 'postgres', 'mysql', 'mongodb', 'redis', 'kafka', 'spark',
-      'ci/cd', 'agile', 'scrum', 'devops', 'microservices', 'rest', 'graphql', 'grpc', 'linux', 'git',
-      'leadership', 'mentoring', 'architecture', 'scalability', 'reliability', 'performance'];
-    for (const kw of techKeywords) if (text.includes(kw)) ctx.skills.push(kw);
     return ctx;
   }
 
   function buildTailoredCoverLetter(ctx, profile) {
-    const firstName = profile?.first_name || '';
-    const lastName = profile?.last_name || '';
-    const role = ctx.title || 'this role';
-    const company = ctx.company || 'your company';
-    const topSkills = ctx.skills.slice(0, 4).join(', ') || 'the required technical stack';
-    return [
-      `Dear ${company} Hiring Team,`,
-      ``,
-      `I am excited to apply for the ${role} position at ${company}. My background aligns closely with what you are looking for, particularly around ${topSkills}, and I am confident I can deliver meaningful impact from day one.`,
-      ``,
-      `In my recent role I have shipped production systems at scale, mentored engineers, and partnered with product and design to move fast without breaking reliability. I value writing clear code, measuring what matters, and raising the bar for the team around me — qualities I see reflected in ${company}'s engineering culture.`,
-      ``,
-      `I would welcome the opportunity to discuss how my experience can support ${company}'s goals. Thank you for your time and consideration.`,
-      ``,
-      `Sincerely,`,
-      `${firstName} ${lastName}`.trim() || 'Applicant',
-    ].join('\n');
+    // v17.93 — from your profile only. It used to list the job ad's keywords as
+    // your background, whatever your CV said. '' when the profile is empty.
+    const text = typeof window.__uaProfileCover === 'function' ? window.__uaProfileCover(profile, { company: ctx.company, title: ctx.title }) : '';
+    if (!text) return '';
+    if (/^\s*dear\b/i.test(text)) return text;
+    const name = [profile && profile.first_name, profile && profile.last_name].filter(Boolean).join(' ');
+    return ['Dear ' + (ctx.company || 'Hiring') + ' Team,', '', text, '', 'Sincerely,', name].join('\n').trim();
   }
 
   async function getProfile() {
@@ -20356,6 +20378,7 @@ Result: Shipped my first production change in week three and my notes doc became
     const ctx = extractJobContext();
     const profile = await getProfile();
     const letter = buildTailoredCoverLetter(ctx, profile);
+    if (!letter) return 0;
     let filled = 0;
     for (const ta of targets) {
       try {
@@ -20401,7 +20424,7 @@ Result: Shipped my first production change in week three and my notes doc became
     } catch (_) { return false; }
   }
 
-  // v17.92 — the same rules and profile as every form; '' = left for you.
+  // v17.93 — the same rules and profile as every form; '' = left for you.
   const chatAnswer = (q, kind) => { try { return (window.__uaChatAnswer && window.__uaChatAnswer(q, kind)) || ''; } catch (_) { return ''; } };
 
   async function answerChatPrompt(promptEl, inputEl) {
@@ -20518,7 +20541,7 @@ Result: Shipped my first production change in week three and my notes doc became
 (function () {
   'use strict';
   const LOG = (...a) => console.log('[UA-AutoResume]', ...a);
-  const CACHE_KEY = 'ua_tailored_cache';      // { [jdHash]: { text, filename, ts } }
+  const CACHE_KEY = 'ua_tailored_cache_2';      // { [jdHash]: { text, filename, ts } }
   const MASTER_KEYS = ['ua_master_resume', 'ua_resume_text', 'resumeText', 'resume_content', 'ua_profile'];
   const UPLOAD_FLAG_PREFIX = 'ua_resume_uploaded_';
 
@@ -20557,32 +20580,18 @@ Result: Shipped my first production change in week three and my notes doc became
       [p.email, p.phone, p.city, p.state, p.country].filter(Boolean).join(' | '),
       [p.linkedin || p.linkedin_profile_url, p.github || p.github_url, p.website || p.website_url].filter(Boolean).join(' | '),
     ].filter(Boolean).join('\n');
-    const summary = p.summary || p.cover_letter ||
-      'Results-driven professional with a proven record of delivering high-impact solutions in fast-paced environments. Strong collaboration, communication, and ownership.';
-    const skillsLine = (p.skills || 'Python, JavaScript, TypeScript, React, Node.js, AWS, Docker, Kubernetes, SQL, Git, CI/CD, Agile').toString();
-    const experience = p.work_experience || p.experience ||
-      `${p.current_title || 'Senior Engineer'} — ${p.current_company || 'Recent Company'} (${p.work_start_year || '2021'} – Present)\n` +
-      `• Led end-to-end delivery of critical features impacting thousands of users.\n` +
-      `• Partnered with product, design, and data to define, scope, and ship roadmap items on schedule.\n` +
-      `• Mentored engineers, led code reviews, and improved team velocity by 30%.\n` +
-      `• Built scalable services with modern cloud tooling and automated CI/CD.`;
-    const education = p.education ||
-      `${p.degree || "Bachelor's Degree"} in ${p.major || 'Computer Science'} — ${p.school || p.university || 'University'} (${p.graduation_year || p.grad_year || '2018'})`;
-    return [
-      header,
-      '',
-      'SUMMARY',
-      summary,
-      '',
-      'SKILLS',
-      skillsLine,
-      '',
-      'EXPERIENCE',
-      experience,
-      '',
-      'EDUCATION',
-      education,
-    ].join('\n');
+    // v17.93 — a section your profile does not fill is left out. Missing ones used
+    // to be filled with invented skills, jobs and results.
+    const text = (v) => (v == null ? '' : Array.isArray(v) ? v.map(text).filter(Boolean).join('\n') : typeof v === 'object' ? '' : String(v).trim());
+    const role = (r) => (r && typeof r === 'object' ? [[r.title, r.company].filter(Boolean).join(' — ') + ((r.start_date || r.end_date || r.is_current) ? ` (${r.start_date || ''} – ${r.is_current ? 'Present' : r.end_date || ''})` : ''), text(r.description)].filter(Boolean).join('\n') : text(r));
+    const school = (e) => (e && typeof e === 'object' ? [[e.degree, e.field || e.major].filter(Boolean).join(' in '), e.school].filter(Boolean).join(' — ') : text(e));
+    const list = (v, one) => (Array.isArray(v) ? v.map(one).filter(Boolean).join('\n') : text(v));
+    const skillsLine = Array.isArray(p.skills) ? p.skills.map((k) => (k && typeof k === 'object' ? k.name : k)).filter(Boolean).join(', ') : text(p.skills);
+    const experience = list(p.work_experience, role) || text(p.experience) ||
+      (p.current_company ? role({ title: p.current_title, company: p.current_company, start_date: p.work_start_year, is_current: true }) : '');
+    const education = list(p.education, school) || (p.school || p.university ? school({ degree: p.degree, major: p.major, school: p.school || p.university }) : '');
+    const sections = [['SUMMARY', text(p.summary)], ['SKILLS', skillsLine], ['EXPERIENCE', experience], ['EDUCATION', education], ['CERTIFICATIONS', text(p.certifications)]].filter((x) => x[1]);
+    return [header, ...sections.map(([h, body]) => `${h}\n${body}`)].join('\n\n');
   }
 
   // ---- JD extraction ----
@@ -20641,7 +20650,9 @@ Result: Shipped my first production change in week three and my notes doc became
   }
 
   // ---- Resume rewriter: tailors master resume to JD ----
-  function tailorResumeText(master, jd, jdTitle, jdCompany, keywords) {
+  function tailorResumeText(master, jd, jdTitle, jdCompany, jdKeywords) {
+    // v17.93 — only the job's keywords your own resume already contains are used.
+    const keywords = jdKeywords.filter((k) => new RegExp('(^|[^a-z0-9+#])' + String(k).toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![a-z0-9+#])').test(master.toLowerCase()));
     const lines = master.split(/\r?\n/);
     const kwLower = keywords.map(k => k.toLowerCase());
     const containsAnyKw = (line) => kwLower.some(k => line.toLowerCase().includes(k));
@@ -20671,7 +20682,8 @@ Result: Shipped my first production change in week three and my notes doc became
     // Insert a tailored summary line at top of SUMMARY section (or prepend if absent).
     const topSkills = keywords.slice(0, 5).map(k => k.replace(/\b\w/g, c => c.toUpperCase())).join(', ');
     const roleLine = jdTitle ? `Targeting ${jdTitle}${jdCompany ? ' at ' + jdCompany : ''}.` : '';
-    const tailoredLead = `${roleLine} Core strengths aligned with this role: ${topSkills || 'cross-functional delivery, technical depth, and ownership'}.`;
+    const tailoredLead = [roleLine, topSkills ? `Relevant experience: ${topSkills}.` : ''].filter(Boolean).join(' ');
+    if (!tailoredLead) return out.join('\n');
 
     const summaryIdx = out.findIndex(l => /^\s*SUMMARY\b/i.test(l));
     if (summaryIdx >= 0 && out[summaryIdx + 1]) {
@@ -20680,7 +20692,7 @@ Result: Shipped my first production change in week three and my notes doc became
       out.unshift(tailoredLead, '');
     }
 
-    // Augment SKILLS section with any JD keywords missing from the resume
+    // Skills your resume shows elsewhere but its Skills line leaves out.
     const skillsIdx = out.findIndex(l => /^\s*SKILLS\b/i.test(l));
     if (skillsIdx >= 0) {
       const skillsLine = out[skillsIdx + 1] || '';

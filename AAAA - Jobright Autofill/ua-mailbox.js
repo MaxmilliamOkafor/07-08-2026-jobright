@@ -326,7 +326,7 @@
     }
     return out;
   }
-  /* v17.92 — whose code is it? A code is used only when the email is from this
+  /* v17.93 — whose code is it? A code is used only when the email is from this
      employer or its ATS, or is plainly about an application. The newest code
      from anyone used to do, so a bank's passcode could be typed into a form. */
   const RECRUITING_RE = /\b(careers?|candidates?|recruit\w*|talent|hiring|human resources|job (application|alert)s?|(your|an) application|applying)\b|@[\w.-]*(myworkday|greenhouse-mail|greenhouse|icims|smartrecruiters|ashbyhq|lever|workablemail|workable|successfactors|taleo|jobvite|avature|oraclecloud|workflow\.mail)[\w.-]*/i;

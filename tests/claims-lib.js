@@ -1,9 +1,9 @@
-/* v17.92 — the claim rules (degree, licence, citizenship, experience…) lifted
+/* v17.93 — the claim rules (degree, licence, citizenship, experience…) lifted
    from ua-enhancement.js, for the sandboxes that build determineYesNo. The
    regex constants are left out: those sandboxes lift every *_RE line already. */
 module.exports = (src, manual = {}) => {
   src = src.replace(/\r\n/g, '\n');
-  const a = src.indexOf('  /* ── v17.92 claims begin ── */'), b = src.indexOf('  /* ── v17.92 claims end ── */');
+  const a = src.indexOf('  /* ── v17.93 claims begin ── */'), b = src.indexOf('  /* ── v17.93 claims end ── */');
   if (a < 0 || b < a) throw new Error('claim rules not found');
   const lines = src.split('\n');
   const fn = (name) => { const i = lines.findIndex((l) => l.startsWith('  function ' + name + '(')); return lines.slice(i, lines.findIndex((l, k) => k > i && l === '  }') + 1).join('\n'); };

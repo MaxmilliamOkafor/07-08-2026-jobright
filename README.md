@@ -5702,7 +5702,7 @@ On 1.28.0, these pass:
 - the leave-page test, 11/11;
 - the DOM units, 26/26, 4/4, 2/2 and 14/14.
 
-## v17.92 — nothing private kept, no invented Yes, only the employer's codes (22 Dec 2026)
+## v17.93 — nothing private kept, no invented answers, LinkedIn sends once (24 Dec 2026)
 
 From the full audit of v17.91. Each fault was reproduced in a real browser or by running the shipped code first.
 
@@ -5713,7 +5713,14 @@ From the full audit of v17.91. Each fault was reproduced in a real browser or by
 - **Profile editor:** Certifications, Languages, Driver's Licence and Security Clearance can be filled in. Skills are also read from Jobright's own profile when it holds them.
 - **Codes from the signed-in Gmail** are used only when the email is from the employer or its ATS, or is plainly about an application. Bank and payment codes never are.
 - The recruiting-chat handler and LinkedIn Easy Apply use the same rules (they had their own "Yes", "9 years" and "60000").
-- Tests: `tests/v1792.test.js`.
+- **LinkedIn Easy Apply sent the same application twice.** After Submit the listing still showed Easy Apply, and the page walk pressed it again. It now counts as sent once LinkedIn says so or the dialog has closed, and nothing else is pressed. It also attaches your CV when a step has an empty upload box, follows a dialog LinkedIn redraws, and stops at a step that keeps refusing an answer.
+- **Written answers.** "Tell me about a time…" questions got invented stories with invented results ("reduced our P1 incident rate by 60%"). They now say how you work, with no made-up event or figure; "proudest achievement" and "why hire you" use your profile. The cover letter and resume text no longer claim the job ad's keywords as your skills, or fill gaps in your profile with invented jobs. The ready-made answers no longer list certificates for you.
+- **Queue.** Job tabs and the Queue Manager send the worker only what they changed (`UA_Q_CHANGE`), so two saves at once no longer undo each other.
+- Tests: `tests/v1793.test.js`; in a browser, `tests/e2e/chat-linkedin.js linkedin` and `… chat`.
+
+## v17.92 — LazyApply and OptimHire runs are left alone (22 Dec 2026)
+
+Jobright, and the SpeedyApply inside it, never fills or submits a form LazyApply or OptimHire is applying to: their run markers are read from the first moment. Tests: `tests/v1792.test.js`.
 
 ## v17.91 — Workday autopilot never waits for you (21 Dec 2026)
 
