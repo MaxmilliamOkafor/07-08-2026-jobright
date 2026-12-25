@@ -140,10 +140,11 @@ console.log('v17.77 — answers built from your profile (ATS ranking)');
   new Function('exports', `${reLines}
     const DEFAULTS = { years: '7', cover: 'GENERIC COVER', why: 'GENERIC WHY', salary: '60000' };
     let _policyProfile = {}; let __co = '', __ti = '';
+    const location = { hostname: 'x.com' }, document = {};
     function pageCompanyName() { return __co; } function pageJobTitle() { return __ti; }
     ${body('monthIndexOf')}${body('profileRoles')}${body('careerYears')}${body('profileSkills')}
     ${line(/^  function listJoin\(/)}
-    ${body('profileFactsText')}${body('profileCoverText')}${body('defaultCover')}${body('elaborateAnswer')}
+    ${body('profileFactsText')}${src.slice(src.indexOf('  function tidyEmployer('), src.indexOf('  function profileCoverText('))}${body('profileCoverText')}${body('defaultCover')}${body('elaborateAnswer')}
     ${line(/^  const SALARY_NEGOTIABLE = /)}
     ${body('salaryNegotiableFor')}${body('yearsAnswer')}${body('whyAnswer')}
     Object.assign(exports, { careerYears, yearsAnswer, profileFactsText, defaultCover, elaborateAnswer, salaryNegotiableFor, whyAnswer, SALARY_NEGOTIABLE,

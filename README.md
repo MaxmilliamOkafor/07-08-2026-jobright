@@ -5702,6 +5702,18 @@ On 1.28.0, these pass:
 - the leave-page test, 11/11;
 - the DOM units, 26/26, 4/4, 2/2 and 14/14.
 
+## v17.96 — Employer names and wording, from Job Genie (25 Dec 2026)
+
+From Job Genie 3.13.104 to 3.13.106. The rest of that update is Job Genie's own CV and letter tailoring, which it does
+before this extension uploads its files.
+
+- The employer is named as a person writes it in cover letter and "why us" boxes: "Salesforce", not "441 SFDC Ireland
+  Limited"; "Experian", not "Experian Senior Software Engineer"; no "Careers at" or "Inc.". On Workday the account's
+  own name decides, spelled as the ad spells it.
+- The job title loses its place ("Solutions Architect, UK") and a stuck dash ("Senior Associate- Finance").
+- A job you still hold is "currently", not "most recently". The close is "I would welcome a conversation about how I can
+  help Stripe". Your own cover letter's words are never changed.
+
 ## v17.95 — Workday improvements from Job Genie (25 Dec 2026)
 
 Brought over from Job Genie 3.13.88 to 3.13.103, where they were found on live Workday forms (Fidelity, Citi, Analog

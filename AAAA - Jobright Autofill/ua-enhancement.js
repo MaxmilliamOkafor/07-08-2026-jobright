@@ -1497,7 +1497,7 @@
     const out = [];
     const cur = roles[0] || (p && p.current_company ? { title: p.current_title || '', company: p.current_company } : null);
     if (cur && cur.company) {
-      const lead = yrs >= 1 ? `I have ${yrs} year${yrs === 1 ? '' : 's'} of professional experience, most recently` : 'Most recently, I have worked';
+      const lead = yrs >= 1 ? `I have ${yrs} year${yrs === 1 ? '' : 's'} of professional experience, ${cur.current ? 'currently' : 'most recently'}` : cur.current ? 'I currently work' : 'Most recently, I have worked';
       let s = `${lead}${cur.title ? ' as ' + cur.title : ''} at ${cur.company}`;
       const before = [...new Set(roles.slice(1).map((r) => r.company))].filter((c) => c && c !== cur.company).slice(0, 3);
       if (before.length) s += `, and before that at ${listJoin(before)}`;
@@ -1511,13 +1511,59 @@
     if (school) out.push(degree ? `I hold a ${degree} from ${school}.` : `I studied at ${school}.`);
     return out.join(' ');
   }
+  /* v17.96 — names as a person writes them (Job Genie 3.13.104 to 3.13.106, live ads of
+     25 Dec 2026): "Careers at Eucalyptus", "NextRoll Inc.", "Experian Senior Software
+     Engineer" and Workday's legal entity "441 SFDC Ireland Limited" went into the text
+     sent to the employer. On Workday the account's own name (salesforce.wd12…) decides,
+     spelled as the page spells it. */
+  function tidyEmployer(name, title) {
+    let c = String(name || '').replace(/\s+/g, ' ').trim();
+    try {
+      const t = (/^(?:vhr-)?([a-z0-9-]+)\.(?:wd\d+\.)?myworkday(?:jobs|site)?\.com$/i.exec(location.hostname) || [])[1];
+      const fold = (v) => String(v || '').toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '');
+      const tenant = fold(t);
+      if (c && tenant.length >= 3) {
+        const spelled = (text) => {
+          const w = String(text || '').split(/[^\p{L}\p{N}&.'’-]+/u).map((x) => x.replace(/^[.'’-]+|(?:['’]s)?[.'’-]*$/g, '')).filter(Boolean), said = {};
+          for (let i = 0; i < w.length; i++) for (let n = 1; n <= 3 && i + n <= w.length; n++) {
+            const bit = w.slice(i, i + n).join(' ');
+            if (/^[\p{Lu}\d]/u.test(bit) && fold(bit) === tenant) said[bit] = (said[bit] || 0) + 1;
+          }
+          const top = Object.keys(said).sort((a, b) => said[b] - said[a])[0];
+          return top ? [top, said[top]] : ['', 0];
+        };
+        const ad = tenant.length >= 4 ? spelled(String((document.body && document.body.innerText) || '').slice(0, 30000)) : ['', 0];
+        if (ad[1] >= 3) c = ad[0];
+        else if (spelled(c)[0]) c = spelled(c)[0];
+        else if (/^\d{2,}\s/.test(c) && tenant.length >= 4) c = t.split('-').map((x) => x.charAt(0).toUpperCase() + x.slice(1)).join(' ');
+      }
+    } catch (_) {}
+    const was = c;
+    c = c.replace(/^(?:careers?|jobs?|work|working|life|join us)\s+(?:at|@|with)\s+/i, '').replace(/^join\s+(?=[A-Z])/, '')
+      .replace(/(?:\s+|\s*[-|–:]\s*)(?:careers?|jobs?|job board|careers page|hiring)\s*$/i, '')
+      .replace(/,?\s+(?:Inc\.?|Incorporated|LLC|L\.L\.C\.|Ltd\.?|Limited|plc|GmbH|S\.A\.?|B\.V\.?|Corp\.?|Corporation|Pty\.? Ltd\.?)\s*$/i, '').trim();
+    const a = c.split(/\s+/), b = String(title || '').trim().toLowerCase().split(/\s+/);
+    for (let n = Math.min(a.length - 1, b.length); n >= 2; n--) {
+      if (a.slice(-n).join(' ').toLowerCase() === b.slice(0, n).join(' ')) { c = a.slice(0, -n).join(' ').replace(/[\s,|:–—-]+$/, ''); break; }
+    }
+    return c || was;
+  }
+  // Where the job is, is not its name: "Solutions Architect, UK", "… - Remote", "Manager (Ireland)".
+  const TITLE_PLACE = '(?:UK|GB|United Kingdom|Great Britain|England|Scotland|Wales|(?:Northern )?Ireland|USA?|United States|EU|EMEA|Europe|EEA|DACH|Nordics|Benelux|UKI|UK ?(?:&|and) ?I(?:reland)?|APAC|LATAM|North America|Germany|France|Netherlands|Spain|Italy|Portugal|Belgium|Switzerland|Sweden|Denmark|Norway|Finland|Poland|Austria|Canada|Australia|India|Singapore|Remote|Hybrid|On-?site)';
+  const TITLE_PLACE_RE = new RegExp('(?:\\s*,\\s*|\\s+[-–—|]\\s+)' + TITLE_PLACE + '(?:\\s*[/&,-]\\s*' + TITLE_PLACE + ')*\\s*$|\\s*\\(' + TITLE_PLACE + '(?:\\s*[/&,-]\\s*' + TITLE_PLACE + ')*\\)\\s*$', 'i');
+  function tidyJobTitle(title) {
+    let t = String(title || '').replace(/\s+/g, ' ').trim();
+    for (let i = 0; i < 3; i++) { const x = t.replace(TITLE_PLACE_RE, '').trim(); if (!x || x === t) break; t = x; }
+    // "Data Engineering Senior Associate- Finance"
+    return t.replace(/(\w)- (?=\w)/, '$1, ');
+  }
   function profileCoverText(p, opts) {
     const facts = profileFactsText(p);
     if (!facts) return '';
-    const company = (opts && opts.company) || '', title = (opts && opts.title) || '';
+    const title = tidyJobTitle(opts && opts.title), company = tidyEmployer(opts && opts.company, title);
     const opener = title && company ? `I am applying for the ${title} role at ${company}. `
       : company ? `I am writing to apply to ${company}. ` : title ? `I am applying for the ${title} role. ` : '';
-    return `${opener}${facts} I would welcome the opportunity to discuss how I can contribute to ${company || 'your team'}.`;
+    return `${opener}${facts} I would welcome a conversation about how I can help${company ? ' ' + company : ''}.`;
   }
   // Your cover letter if you wrote one; else one built from your profile; the old line only when the profile is empty.
   function defaultCover(p) {
@@ -1599,10 +1645,11 @@
        made for everyone. Generic text only when the profile is empty. */
     const facts = profileFactsText(_policyProfile || {});
     if (!facts) return co ? `I'm drawn to ${co}'s work and the chance to contribute to it${title ? ' as ' + title : ''}. I would welcome the opportunity to join the team and grow with it.` : DEFAULTS.why;
-    const lead = co ? `I'm drawn to ${co}${title ? ' and this ' + title + ' role' : ''} because it builds directly on my background.` : `This ${title ? title + ' role' : 'role'} builds directly on my background.`;
-    return `${lead} ${facts} I would welcome the opportunity to contribute to ${co || 'the team'} and grow with it.`;
+    const lead = co && !title ? `The work at ${co} builds directly on my background.` : co ? `I'm drawn to ${co} and this ${title} role because it builds directly on my background.` : `This ${title ? title + ' role' : 'role'} builds directly on my background.`;
+    return `${lead} ${facts} I would welcome a conversation about how I can help${co ? ' ' + co : ''}.`;
   }
-  function pageCompanyName() {
+  function pageCompanyName() { return tidyEmployer(rawCompanyName(), rawJobTitle()); }
+  function rawCompanyName() {
     // The queue knows it when the CSV carried it.
     try {
       const j = queue.find((x) => x.status === 'applying');
@@ -1647,7 +1694,8 @@
   /* A job added by link carries the link as its "title": the cover note read
      "I am applying for the job-boards.greenhouse.io/acme/jobs/44… role". */
   const NOT_A_TITLE_RE = /^(https?:|www\.)|[\w-]+\.(com|io|co|ai|net|org|jobs)\b\/?|\/\S+\//i;
-  function pageJobTitle() {
+  function pageJobTitle() { return tidyJobTitle(rawJobTitle()); }
+  function rawJobTitle() {
     try {
       const j = queue.find((x) => x.status === 'applying');
       const t = j && String(j.title || '').trim();
