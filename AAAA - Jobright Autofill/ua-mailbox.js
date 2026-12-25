@@ -194,9 +194,9 @@
     }
     if (from.length) terms.push('(' + from.join(' OR ') + ')');
     // A password reset you asked for (Workday's "Forgot your password?") is the one other kind.
-    if (hints && hints.kind === 'reset') terms.push('(reset OR "forgot" OR password)');
-    else terms.push('(verify OR verification OR confirm OR "confirm your email" OR activate OR "one-time" OR code)');
-    terms.push('newer_than:1h');
+    if (hints && hints.kind === 'reset') terms.push('(reset OR forgot OR recover OR password OR passwort OR kennwort OR "mot de passe" OR contraseña OR senha OR wachtwoord OR hasło)');
+    else terms.push('(verify OR verification OR confirm OR "confirm your email" OR activate OR "one-time" OR code OR bestätigen OR aktivieren OR vérifier OR confirmer OR activer OR verificar OR confirmar OR activar OR verifica OR bevestigen)');
+    terms.push('newer_than:1h in:anywhere -in:sent');
     return terms.join(' ');
   }
 
@@ -249,8 +249,21 @@
   /* A link is only ever offered when its host belongs to the ATS or employer we
      are already on. Inboxes contain phishing, and an unattended agent that opens
      any link in any recent mail is a liability. */
+  /* v17.95 — every Workday employer mails from the same myworkday.com, so the
+     employer is the first part of the link's host (citi.wd5.myworkdayjobs.com).
+     Another employer's link or code is never this job's. */
+  const wdTenant = (host) => { const m = /^([a-z0-9_-]+)(?:\.wd\d+)?\.myworkday(?:jobs|site)\.com$/i.exec(String(host || '')); return m && !/^(wd\d+|www)$/i.test(m[1]) ? m[1].toLowerCase() : ''; };
+  function urlsIn(text) { return (String(text || '').match(/https?:\/\/[^\s"'<>)\]]+/g) || []).map((u) => u.replace(/&amp;/g, '&').replace(/[.,;:!]+$/, '')); }
+  function otherEmployer(text, hosts) {
+    const want = (hosts || []).map(wdTenant).filter(Boolean);
+    if (!want.length) return false;
+    const seen = urlsIn(text).map((u) => { try { return wdTenant(new URL(u).hostname); } catch (_) { return ''; } }).filter(Boolean);
+    return seen.length > 0 && !seen.some((t) => want.includes(t));
+  }
+  const RESET_LINK_RE = /reset|password|passwd|recover|forgot/i;
   function pickLink(text, hosts, kind) {
-    const urls = String(text || '').match(/https?:\/\/[^\s"'<>)\]]+/g) || [];
+    const urls = urlsIn(text);
+    const wantTenant = (hosts || []).map(wdTenant).filter(Boolean);
     const allow = (hosts || []).map((h) => String(h || '').replace(/^www\./, '').toLowerCase()).filter(Boolean);
     for (const raw of urls) {
       let u;
@@ -259,6 +272,10 @@
       const host = u.hostname.replace(/^www\./, '').toLowerCase();
       const ok = allow.some((a) => host === a || host.endsWith('.' + a) || a.endsWith('.' + host));
       if (!ok) continue;
+      if (wantTenant.length && wdTenant(host) && !wantTenant.includes(wdTenant(host))) continue;
+      const path = u.pathname + u.search;
+      if (kind !== 'reset' && RESET_LINK_RE.test(path) && !/verif|confirm|activat/i.test(path)) continue;   // a reset link is not a verification
+      if (kind === 'reset' && /verif|confirm|activat/i.test(path) && !RESET_LINK_RE.test(path)) continue;
       if (!(kind === 'reset' ? /reset|password|token|recover/i : /verify|confirm|activate|token|validate|account|register/i).test(raw)) continue;
       return raw;
     }
@@ -287,6 +304,7 @@
       const subject = headerOf(msg.payload, 'subject');
       const body = collectBody(msg.payload, []).join('\n');
       const haystack = subject + '\n' + body;
+      if (otherEmployer(haystack, hints && hints.hosts)) continue;
       const link = pickLink(haystack, hints && hints.hosts, hints && hints.kind);
       // A reset is only ever a link; a "code" in a reset mail is not ours to type anywhere.
       const code = hints && hints.kind === 'reset' ? null : pickCode(haystack, hints && hints.len);

@@ -27,7 +27,7 @@ const line = (src, name) => { const m = src.match(new RegExp('  const ' + name +
 console.log('Reside in …');
 {
   const lib = new Function(`let _policyProfile = {};
-    ${line(ua, 'EMBARGO_RE')}${line(ua, 'RESIDE_IN_RE')}${line(ua, 'RESIDE_YES_PLACE_RE')}${fn(ua, 'packKnockoutNo')}
+    ${line(ua, 'EMBARGO_RE')}${line(ua, 'RESIDE_IN_RE')}${line(ua, 'RESIDE_YES_PLACE_RE')}${require('./claims-lib.js')(ua)}${fn(ua, 'packKnockoutNo')}
     return { packKnockoutNo };`)();
   const yes = (q) => lib.packKnockoutNo(q.toLowerCase()) === 'yes';
   ok(yes('Do you currently reside in the United States?'), 'United States → Yes');

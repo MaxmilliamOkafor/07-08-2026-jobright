@@ -6,10 +6,11 @@
  * password never locks the account; CAPTCHAs and email verification are always
  * handed to the user.
  */
-import { NeedsHuman, buttonByText, byAid, humanClick, isVisible, pageText, qa, sleep, text, waitStable } from "./dom.js";
+import { NeedsHuman, buttonByText, byAid, humanClick, isVisible, pageText, qa, sleep, text, waitFor, waitStable } from "./dom.js";
 import { setCheckbox, setText } from "./controls.js";
 import { authEmailInput, authPasswordInputs, errorMessages } from "./detect.js";
 import { pace, type Ctx } from "./context.js";
+import { sel } from "./selectors.js";
 import { ACCOUNT_EXISTS_RX, AUTH_FAILED_RX, CREATE_ACCOUNT_TEXT_RX, LOCKED_RX, SIGN_IN_TEXT_RX, SIGN_IN_WITH_EMAIL_RX, VERIFY_EMAIL_RX } from "./i18n.js";
 
 interface CredReply {
@@ -58,14 +59,21 @@ function submitNear(pw: HTMLElement | null, label: RegExp): HTMLElement | null {
   const scope = pw?.closest("form, [role='dialog'], [data-automation-id*='odal'], section, main") ?? null;
   if (!scope) return null;
   const btns = qa<HTMLElement>("button, [role='button'], input[type='submit']", scope).filter(isVisible);
-  return btns.find((b) => (b as HTMLButtonElement).type === "submit" && !/forgot/i.test(text(b)))
-    ?? btns.find((b) => /^\s*(submit|continue)\s*$/i.test(text(b) || (b as HTMLInputElement).value || ""))
-    ?? btns.find((b) => label.test(text(b)))
-    ?? null;
+  return btns.find((b) => b.type === "submit" && !/forgot/i.test(text(b))) ?? btns.find((b) => /^\s*(submit|continue)\s*$/i.test(text(b) || b.value || "")) ?? btns.find((b) => label.test(text(b))) ?? null;
 }
-
-async function submit(key: "signInSubmit" | "createAccountSubmit", label: RegExp, pw: HTMLElement | null = null): Promise<void> {
-  const btn = byAid(key) ?? submitNear(pw, label) ?? buttonByText(label);
+// Workday's Sign In / Create Account button is often not itself visible: a
+// transparent click_filter beside it takes the clicks. Looking only for a visible
+// button paused 8 sign-ins in an evening; it may also be drawn a moment late.
+function coveredSubmit(key, label) {
+  for (const b of qa(sel(key))) {
+    const f = b.parentElement?.querySelector(sel("clickFilter"));
+    if (f && isVisible(f)) return f;
+  }
+  return qa(sel("clickFilter")).find((f) => isVisible(f) && label.test(f.getAttribute("aria-label") || text(f.parentElement))) ?? null;
+}
+async function submit(key, label, pw = null) {
+  const find = () => byAid(key) ?? submitNear(pw, label) ?? buttonByText(label) ?? coveredSubmit(key, label);
+  const btn = find() ?? await waitFor(find, 5e3, 250).catch(() => null);
   if (!btn) throw new NeedsHuman("Couldn't find the submit button on the sign-in form.");
   await humanClick(btn);
   await sleep(400);

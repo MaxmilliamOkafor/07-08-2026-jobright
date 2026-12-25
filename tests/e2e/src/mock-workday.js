@@ -44,7 +44,7 @@ const DE = {
 };
 const t = (s) => (LANG === "de" ? DE[s] ?? s : s);
 const STEPS = ["My Information", "My Experience", "Application Questions", "Voluntary Disclosures", "Self Identify", "Review"].map(t);
-const JOB_PATH = LANG === "de" ? "/de-DE/External/job/Berlin/Senior-Software-Engineer_R-777" : "/en-US/External/job/London/Senior-Software-Engineer_R-12345";
+const JOB_PATH = /^citi\./.test(location.hostname) ? "/en-US/2/job/Dublin-Ireland/Data-Engineer_R123" : LANG === "de" ? "/de-DE/External/job/Berlin/Senior-Software-Engineer_R-777" : "/en-US/External/job/London/Senior-Software-Engineer_R-12345";
 
 let uid = 0;
 const nextId = () => `f${++uid}`;
@@ -122,6 +122,7 @@ function Multi({ aid, label, required, options, value, set, single }) {
         "data-automation-id": "searchBox",
         value: q,
         onChange: (e) => setQ(e.target.value),
+        onClick: () => LIVE && setShown(tree ? Object.keys(tree) : options),   // as on real Workday
         onKeyDown: (e) => e.key === "Enter" && (e.preventDefault(), search()),
       }),
       shown && h("div", null, shown.map((o) => h("div", { key: o, "data-automation-id": "promptOption", onClick: () => pick(o) }, o)))
@@ -297,6 +298,18 @@ function ResumePage({ files, setFiles, onContinue }) {
   );
 }
 
+/* v17.95 — on a citi.* host: what the live ads of Dec 2026 asked for (Citi, Fidelity,
+   Analog Devices, Salesforce). Fields drawn 2.5 s after the step bar, "Job History",
+   degree codes, a stated skill limit, foreign job boards, and their questions. */
+const LIVE = /^citi\./.test(location.hostname);
+const LIVE_YN = [
+  ["lv65", "Are you less than 65 years old?"], ["lvOffer", "Have you ever accepted an offer to work at Fidelity in any capacity (regular, intern, temp, consultant, third party contractor, etc.)?"],
+  ["lvCommit", "Do you have any commitments to another organization that might affect your employment with Analog Devices?"],
+  ["lvProt", "1. Are you any of the following: US Citizen, Permanent resident of the United States (Green Card), or, Protected person under 8 USC 1324b(a)(3)?"],
+  ["lvRef", "To the best of your knowledge, are you a referral of a current Senior Commercial Person (SCP)(1)?"], ["lvCiti", "Have you ever been employed by Citi?"],
+];
+const LIVE_OFFICES = ["Yes I can meet this requirement for Galway", "Yes I can meet this requirement for Dublin", "I can not meet this requirement"];
+
 const PARSED_WORK = [
   { jobTitle: "Engneer", company: "Acme Corp Ltd 2019", location: "", current: false, start: { m: "1", y: "2019" }, end: {}, description: "garbled" },
   { jobTitle: "Intern", company: "Parser Ghost Inc", location: "", current: false, start: {}, end: {}, description: "" },
@@ -306,6 +319,8 @@ const PARSED_WORK = [
 function Wizard({ data, setData, step, setStep, files, setFiles, onSubmit }) {
   const [errors, setErrors] = useState([]);
   const d = data;
+  const [drawn, setDrawn] = useState(LIVE ? -1 : 99);
+  useEffect(() => { if (LIVE) { const id = setTimeout(() => setDrawn(step), 2500); return () => clearTimeout(id); } }, [step]);
   const set = (k) => (v) => setData((prev) => ({ ...prev, [k]: v }));
   const work = d.work;
   const setWork = (i, k) => (v) => setData((prev) => ({ ...prev, work: prev.work.map((w, j) => (j === i ? { ...w, [k]: v } : w)) }));
@@ -327,6 +342,7 @@ function Wizard({ data, setData, step, setStep, files, setFiles, onSubmit }) {
     if (step === 5) {
       // For the harness: what went in, one role per line of the review.
       console.log("SUBMITTED " + JSON.stringify({ work: work.map((w) => `${w.jobTitle} at ${w.company} (${w.start?.m || "?"}/${w.start?.y || "?"}-${w.current ? "now" : (w.end?.m || "?") + "/" + (w.end?.y || "?")})`) }));
+      if (LIVE) console.log("FX_LIVE " + JSON.stringify({ ...d, work: work.length, edu: edu.map((e) => e.degree) }));
       return onSubmit();
     }
     setStep(step + 1);
@@ -334,7 +350,7 @@ function Wizard({ data, setData, step, setStep, files, setFiles, onSubmit }) {
 
   const pages = [
     () => [
-      h(Multi, { key: "src", aid: "sourceDropdown", label: t("How Did You Hear About Us?"), required: true, options: { [LANG === "de" ? "Jobbörse" : "Job Board"]: ["LinkedIn", "Indeed"], [LANG === "de" ? "Empfehlung" : "Referral"]: ["Employee Referral"] }, value: d.source, set: set("source") }),
+      h(Multi, { key: "src", aid: "sourceDropdown", label: t("How Did You Hear About Us?"), required: true, options: LIVE ? ["104 Job Board (Taiwan)", "Job Board (Japan)", "Employee Referral", "Careers Website"] : { [LANG === "de" ? "Jobbörse" : "Job Board"]: ["LinkedIn", "Indeed"], [LANG === "de" ? "Empfehlung" : "Referral"]: ["Employee Referral"] }, value: d.source, set: set("source") }),
       h(Radios, { key: "prev", aid: "previousWorker", label: t("Have you previously worked for us?"), required: true, options: ["Yes", "No"].map(t), value: d.prev, set: set("prev") }),
       h(Dropdown, { key: "country", aid: "countryDropdown", label: t("Country"), required: true, options: ["Canada", "United Kingdom", "United States of America"].map(t), value: d.country, set: set("country") }),
       d.country &&
@@ -355,8 +371,8 @@ function Wizard({ data, setData, step, setStep, files, setFiles, onSubmit }) {
     () => [
       h(
         "section",
-        { key: "work", "data-automation-id": "workExperienceSection" },
-        h("h3", null, "Work Experience"),
+        { key: "work", "data-automation-id": LIVE ? "sectionA" : "workExperienceSection" },
+        h("h3", null, LIVE ? "Job History" : "Work Experience"),
         work.map((w, i) =>
           h(
             "div",
@@ -383,7 +399,7 @@ function Wizard({ data, setData, step, setStep, files, setFiles, onSubmit }) {
             "div",
             { key: e.k, "data-automation-id": `education-${i + 1}`, role: "group" },
             h(Text, { aid: "schoolName", inputAid: "school", label: t("School or University"), required: true, value: e.school, set: setEdu(i, "school") }),
-            h(Dropdown, { aid: "degree", label: t("Degree"), options: ["Bachelor's Degree", "Master's Degree", "Doctorate"].map(t), value: e.degree, set: setEdu(i, "degree") }),
+            h(Dropdown, { aid: "degree", label: t("Degree"), options: LIVE ? ["AA", "BA", "BS", "MA", "MBA", "MS", "PhD"] : ["Bachelor's Degree", "Master's Degree", "Doctorate"].map(t), value: e.degree, set: setEdu(i, "degree") }),
             h(Multi, { aid: "fieldOfStudy", label: t("Field of Study"), options: ["Computer Science", "Mathematics", "Physics"].map(t), value: e.field, set: setEdu(i, "field"), single: true }),
             h(DateF, { aid: "firstYearAttended", label: t("From"), value: e.start, set: setEdu(i, "start"), parts: ["y"] }),
             h(DateF, { aid: "lastYearAttended", label: t("To (Actual or Expected)"), value: e.end, set: setEdu(i, "end"), parts: ["y"] })
@@ -391,7 +407,9 @@ function Wizard({ data, setData, step, setStep, files, setFiles, onSubmit }) {
         ),
         h("button", { type: "button", "data-automation-id": "add-button", onClick: () => setData((p) => ({ ...p, edu: [...p.edu, { k: nextId() }] })) }, t(edu.length ? "Add Another" : "Add"))
       ),
-      h(Multi, { key: "skills", aid: "skills", label: t("Type to Add Skills"), options: ["Python", "TypeScript", "Amazon Web Services (AWS)", "PostgreSQL", "REST APIs", "Kubernetes", "Java"].map(t), value: d.skills, set: set("skills") }),
+      LIVE && h("section", { key: "skl" }, h("h3", null, "Skills"), h("p", null, "Add up to 3 hard and/or soft skills."),
+        h(Multi, { aid: "skills", label: t("Type to Add Skills"), options: ["Python", "TypeScript", "PostgreSQL", "REST APIs", "Kubernetes", "Java"], value: d.skills, set: set("skills") })),
+      !LIVE && h(Multi, { key: "skills", aid: "skills", label: t("Type to Add Skills"), options: ["Python", "TypeScript", "Amazon Web Services (AWS)", "PostgreSQL", "REST APIs", "Kubernetes", "Java"].map(t), value: d.skills, set: set("skills") }),
       h(Upload, { key: "res", aid: "resumeAttachments", label: t("Resume/CV"), files, set: setFiles }),
       h(Text, { key: "li", aid: "linkedInAccount", inputAid: "linkedinQuestion", label: t("LinkedIn Profile"), value: d.linkedin, set: set("linkedin") }),
     ],
@@ -402,6 +420,12 @@ function Wizard({ data, setData, step, setStep, files, setFiles, onSubmit }) {
       h(Radios, { key: "c", aid: "q-crim", label: t("Have you ever been convicted of a criminal offence?"), required: true, options: ["Yes", "No"].map(t), value: d.qCrim, set: set("qCrim") }),
       h(Dropdown, { key: "y", aid: "q-years", label: t("How many years of experience do you have with Python?"), required: true, options: ["0-2 years", "3-5 years", "6+ years"].map(t), value: d.qYears, set: set("qYears") }),
       h(Text, { key: "why", aid: "q-why", label: t("Why do you want to work here?"), area: true, value: d.qWhy, set: set("qWhy") }),
+      ...(LIVE ? [
+        ...LIVE_YN.map(([k, q]) => h(Dropdown, { key: k, aid: k, label: q, required: true, options: ["Yes", "No"], value: d[k], set: set(k) })),
+        h(Dropdown, { key: "lvOffice", aid: "lvOffice", label: "Please select which office location you are applying to and confirm you can meet this requirement.", required: true, options: LIVE_OFFICES, value: d.lvOffice, set: set("lvOffice") }),
+        h(Text, { key: "lvMail", aid: "lvMail", label: "If yes, what was your work email?", value: d.lvMail, set: set("lvMail") }),
+        h(Text, { key: "lvLoc", aid: "lvLoc", label: "If yes, what was your work location?", value: d.lvLoc, set: set("lvLoc") }),
+      ] : []),
     ],
     () => [
       h(Dropdown, { key: "g", aid: "gender", label: t("Gender"), required: true, options: ["Male", "Female", "I do not wish to answer"].map(t), value: d.gender, set: set("gender") }),
@@ -452,7 +476,7 @@ function Wizard({ data, setData, step, setStep, files, setFiles, onSubmit }) {
       ),
     // Real Workday wraps each step in a page container with its own automation
     // id; SpeedyApply recognises the step by it (applyFlowMyInfoPage, …).
-    h("div", { key: step, "data-automation-id": ["applyFlowMyInfoPage", "applyFlowMyExpPage", "applyFlowPrimaryQuestionsPage", "applyFlowVoluntaryDisclosuresPage", "applyFlowSelfIdentifyPage", "applyFlowReviewPage"][step] }, ...pages[step]()),
+    h("div", { key: step, "data-automation-id": ["applyFlowMyInfoPage", "applyFlowMyExpPage", "applyFlowPrimaryQuestionsPage", "applyFlowVoluntaryDisclosuresPage", "applyFlowSelfIdentifyPage", "applyFlowReviewPage"][step] }, ...(LIVE && drawn !== step ? [] : pages[step]())),
     h("footer", null, h("button", { "data-automation-id": "pageFooterNextButton", onClick: next }, t(step === 5 ? "Submit" : "Save and Continue")))
   );
 }

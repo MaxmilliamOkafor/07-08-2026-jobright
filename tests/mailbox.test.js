@@ -79,7 +79,7 @@ eq('nor stored', /local\.set\([^)]*body/.test(src), false);
    leave running while you are away from the machine. */
 console.log('a link is only followed back to the employer being applied to');
 const linkCtx = {};
-new Function('exports', grabFn(src, 'pickLink') + '\nexports.pickLink = pickLink;')(linkCtx);
+new Function('exports', src.match(/^  const (wdTenant|RESET_LINK_RE) = .*$/gm).join('\n') + grabFn(src, 'urlsIn') + '\n' + grabFn(src, 'pickLink') + '\nexports.pickLink = pickLink;')(linkCtx);
 const pick = linkCtx.pickLink;
 const HOSTS = ['guidehouse.wd1.myworkdayjobs.com', 'guidehouse.com'];
 

@@ -5702,6 +5702,51 @@ On 1.28.0, these pass:
 - the leave-page test, 11/11;
 - the DOM units, 26/26, 4/4, 2/2 and 14/14.
 
+## v17.96 — Employer names and wording, from Job Genie (25 Dec 2026)
+
+From Job Genie 3.13.104 to 3.13.106. The rest of that update is Job Genie's own CV and letter tailoring, which it does
+before this extension uploads its files.
+
+- The employer is named as a person writes it in cover letter and "why us" boxes: "Salesforce", not "441 SFDC Ireland
+  Limited"; "Experian", not "Experian Senior Software Engineer"; no "Careers at" or "Inc.". On Workday the account's
+  own name decides, spelled as the ad spells it.
+- The job title loses its place ("Solutions Architect, UK") and a stuck dash ("Senior Associate- Finance").
+- A job you still hold is "currently", not "most recently". The close is "I would welcome a conversation about how I can
+  help Stripe". Your own cover letter's words are never changed.
+
+## v17.95 — Workday improvements from Job Genie (25 Dec 2026)
+
+Brought over from Job Genie 3.13.88 to 3.13.103, where they were found on live Workday forms (Fidelity, Citi, Analog
+Devices, Salesforce). Only what was missing here; the rest was already in place.
+
+Answers (every ATS, Workday included)
+- "Are you less than 65 years old?" Yes, "under 18" No (it said Yes), "65 or older" No; your date of birth decides when saved.
+- "Commitments / an agreement that might affect your employment" No, "Have you ever accepted an offer to work at X" and
+  "Have you ever been employed by X" by your whole work history (only your current employer counted before).
+- Workday's "Have you previously worked for us?" is Yes when your work history has that employer (it was always No).
+- "US Citizen, Permanent resident or Protected person (8 USC 1324b)" No, unless your profile says so. "Are you a referral of…" No.
+- "Existing immigration permission" picks the passport entry; "which office…" picks the office of the job, else the one near you.
+- "What was your work email / location / employee ID?" is about a job you had there: your old location, else left empty.
+  It got your personal email and home city.
+
+Workday pages
+- "How did you hear about us": never a board named for another country ("104 Job Board (Taiwan)").
+  The list is read once and only the entries it has are tried. A list without LinkedIn used up the time of the whole job.
+- Degree lists of codes (BA, BS, MA, MS, MBA, PhD) get the exact code. "Add up to 5 skills" is respected.
+- "Job / Work / Career History" is recognised as Work Experience. A step whose fields are drawn late is waited for (20 s),
+  and Review gets time to finish drawing. A cover letter already on the page is not uploaded again.
+- Already signed in, with the steps on screen but their fields not drawn yet: the job was skipped as "Stalled" after 15 s,
+  before the engine began. It starts at once now.
+- Landing on Candidate Home after signing in goes back to the job's application (three times at most).
+
+Workday account and its emails
+- The password-reset email was never found: it was searched for by the site's address, and Workday sends from myworkday.com.
+- A link or code from another employer's Workday is not used; a reset link is never taken for a verification, or the reverse.
+- "Wrong password" and "account already exists" are understood in seven more languages.
+
+**The engine's source.** v17.71 to v17.91 were edited into `ua-wd-engine.js` only, so the next `npm run build` would have
+undone them. They are now in `workday-engine/src`, and `tests/v1795.test.js` fails if the two ever differ.
+
 ## v17.94 — Jobright 1.29.1, and faults found on real application forms (24 Dec 2026)
 
 **Jobright 1.29.1.** Rebased on the new build with `tools/merge-helper-app.js`. Its one visible change:

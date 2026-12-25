@@ -358,29 +358,45 @@ async function dropWrongPicks(target: HTMLElement, before: number, wanted: strin
   }
 }
 
+/** [ua] v17.95 — what a search box lists when it is opened with nothing typed ([] when it only lists after a search). */
+export async function promptOptions(target: HTMLElement): Promise<string[]> {
+  const input = q<HTMLInputElement>(sel("searchBox"), target) ?? q<HTMLInputElement>("input", target);
+  if (!input) return [];
+  await humanClick(input);
+  if (input.value) setNativeValue(input, "");
+  const listed = (await settledOptions(4000)).map(text).filter(Boolean);
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  return listed;
+}
+
 export async function multiselectPick(
   target: HTMLElement,
   wanted: string,
-  opts: { min?: number; fallbackFirst?: boolean; path?: string[]; noRetry?: boolean } = {}
+  opts: { min?: number; fallbackFirst?: boolean; path?: string[]; noRetry?: boolean; avoid?: (option: string) => boolean; terms?: string[]; strict?: boolean; match?: (option: string) => boolean } = {}
 ): Promise<boolean> {
   const min = opts.min ?? 0.6;
   if (multiselectSelected(target).some((s) => similarity(wanted, s) >= 0.85)) return true;
   const input = q<HTMLInputElement>(sel("searchBox"), target) ?? q<HTMLInputElement>("input", target);
   if (!input) return false;
   const path = opts.path?.length ? opts.path : [wanted];
-  const terms = opts.noRetry || opts.path ? [path[0]] : searchTerms(wanted);
+  const terms = opts.terms?.length ? opts.terms : opts.noRetry || opts.path ? [path[0]] : searchTerms(wanted);
   const before = multiselectSelected(target).length;
   for (const term of terms) {
     await humanClick(input);
     setNativeValue(input, opts.path ? "" : term);
     if (!opts.path) pressEnter(input);
     await sleep(250);
-    if (!opts.path && !opts.fallbackFirst) await dropWrongPicks(target, before, wanted, term, min);
+    if (!opts.path && !opts.fallbackFirst && !opts.match) await dropWrongPicks(target, before, wanted, opts.strict ? "" : term, min);
     for (let depth = 0; depth < 3; depth++) {
-      const options = await settledOptions(depth ? 4000 : 6000);
+      const listed = await settledOptions(depth ? 4000 : 6000);
+      const options = opts.avoid ? listed.filter((o) => !opts.avoid!(text(o))) : listed; // [ua] v17.95
       if (!options.length) break;
       const want = opts.path ? path[Math.min(depth, path.length - 1)] : wanted;
-      let match = bestMatch(options, want, min) ?? (term !== wanted ? bestMatch(options, term, Math.max(min, 0.85)) : null);
+      /* opts.match: the option is chosen by what it says (an "Other" entry),
+         not by likeness. opts.strict: a shorter search word only finds the
+         list, the option must still match the whole name. */
+      let match = opts.match ? options.find((o) => opts.match(text(o))) ?? null
+        : bestMatch(options, want, min) ?? (term !== wanted && !opts.strict ? bestMatch(options, term, Math.max(min, 0.85)) : null);
       if (!match && opts.fallbackFirst && (!opts.path || depth >= path.length - 1)) match = options[0];
       if (!match) break;
       const picked = text(match);
@@ -392,8 +408,7 @@ export async function multiselectPick(
       await humanClick(match);
       await sleep(250);
       if (spinning()) await settledOptions(3000);
-      if (!opts.path && !opts.fallbackFirst) await dropWrongPicks(target, before, picked, "", 0.85);
-      // A single-choice prompt (phone code) replaces its chip, so the count alone can't tell.
+      if (!opts.path && !opts.fallbackFirst && !opts.match) await dropWrongPicks(target, before, picked, "", 0.85);
       if (multiselectSelected(target).length > before || multiselectSelected(target).some((s) => similarity(picked, s) >= 0.85)) {
         blur(input);
         return true;
@@ -455,8 +470,15 @@ export async function setCheckbox(target: HTMLElement, checked: boolean): Promis
   if (!box) return false;
   const isOn = () => (box as HTMLInputElement).checked || box.getAttribute("aria-checked") === "true";
   if (isOn() === checked) return true;
-  await humanClick(box);
-  await sleep(80);
+  // Workday's account-terms box sits under its label / a click overlay and
+  // updates late: one click and an 80 ms look paused 7 sign-ups in an evening.
+  const label = box.id ? q(`label[for="${CSS.escape(box.id)}"]`) : null;
+  for (const el of [box, label, box.closest("label"), box.parentElement]) {
+    if (!el) continue;
+    await humanClick(el);
+    if (await waitFor(() => isOn() === checked, 1e3, 80).catch(() => false)) return true;
+    if (isOn() !== checked && el === box) { try { box.click(); } catch {} if (isOn() === checked) return true; }
+  }
   return isOn() === checked;
 }
 
@@ -583,15 +605,22 @@ export function dateValue(target: HTMLElement): string {
   const m = q<HTMLInputElement>(sel("dateMonth"), target)?.value ?? "";
   return [y, m].filter(Boolean).join("-");
 }
-
-/* ---------------- files ---------------- */
-
+/* The real <input type="file"> for an upload control. On live Workday the
+   "Select files" button (select-files) comes before the hidden input, and the
+   upload was handed the button: no input inside it, so it gave up in the same
+   second — "Upload didn't confirm" on 20 jobs in one evening. */
+export function fileInputFor(target: HTMLElement | null): HTMLInputElement | null {
+  if (!target) return null;
+  if (target.matches('input[type="file"]')) return target;
+  const zone = target.closest('[data-automation-id="file-upload-drop-zone"], [data-automation-id^="formField-"], section, fieldset') ?? target.parentElement;
+  return q('input[type="file"]', target) ?? (zone ? q('input[type="file"]', zone) : null);
+}
 export function uploadedFileNames(root: ParentNode = document): string[] {
   return qa(sel("fileUploaded"), root).filter(isVisible).map(text);
 }
 
 export async function uploadFile(target: HTMLElement, file: File): Promise<boolean> {
-  const input = target.matches('input[type="file"]') ? (target as HTMLInputElement) : q<HTMLInputElement>('input[type="file"]', target);
+  const input = fileInputFor(target);
   if (!input) return false;
   const dt = new DataTransfer();
   dt.items.add(file);

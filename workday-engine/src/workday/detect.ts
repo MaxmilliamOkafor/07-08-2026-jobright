@@ -2,10 +2,10 @@
  * Tenant, job and page detection. Pages are identified by what is on screen,
  * never by step number, because each tenant configures its own steps.
  */
-import { anyAid, byAid, isVisible, pageText, q, qa, text } from "./dom.js";
+import { anyAid, buttonByText, byAid, isVisible, pageText, q, qa, text } from "./dom.js";
 import { sel, type AidKey } from "./selectors.js";
 import type { JobPosting, PageKind } from "./types.js";
-import { ALREADY_APPLIED_RX, NEXT_TEXT_RX, SOMETHING_WRONG_RX, STEP_PATTERNS, SUBMIT_RX, SUBMITTED_RX, VERIFY_EMAIL_RX, detectLanguage, urlLanguage } from "./i18n.js";
+import { ALREADY_APPLIED_RX, APPLY_MANUALLY_RX, JOB_GONE_RX, NEXT_TEXT_RX, SOMETHING_WRONG_RX, STEP_PATTERNS, SUBMIT_RX, SUBMITTED_RX, VERIFY_EMAIL_RX, detectLanguage, urlLanguage } from "./i18n.js";
 
 const WORKDAY_HOST_RX = /(^|\.)(myworkdayjobs|myworkdaysite|myworkday|workdayjobs)\.com$/i;
 
@@ -40,15 +40,12 @@ export function jobKeyFor(host: string, reqId: string): string {
 }
 
 export function nextButton(): HTMLElement | null {
-  return (
-    byAid("next") ??
-    qa("footer button, [data-automation-id*='footer'] button").find(
+  // Any visible "Save and Continue" / "Next" button counts, not only the footer's:
+  // GSK, CareSource and JLL draw it elsewhere, and the run stopped on "Couldn't find".
+  return byAid("next") ?? qa("footer button, [data-automation-id*='footer'] button").find(
       (b) => isVisible(b) && (NEXT_TEXT_RX.test(text(b)) || SUBMIT_RX.test(text(b)))
-    ) ??
-    null
-  );
+  ) ?? qa("button, [role='button']").find((b) => isVisible(b) && !b.disabled && !b.closest('[id^="ua-"], plasmo-csui') && NEXT_TEXT_RX.test(text(b))) ?? null;
 }
-
 export function activeStepName(): string {
   const s = byAid("progressActive");
   if (s) return text(s);
@@ -96,6 +93,7 @@ export function detectPage(): PageKind {
     return "submitted";
   // [ua] Before the posting check: the posting is still on screen behind the notice.
   if (ALREADY_APPLIED_RX.test(body) && !anyAid("progressActive")) return "alreadyApplied";
+  if (JOB_GONE_RX.test(body) && !anyAid("progressActive") && !qa('[data-automation-id^="formField-"]').some(isVisible)) return "jobGone";
   if (SOMETHING_WRONG_RX.test(body) && !qa('[data-automation-id^="formField-"]').some(isVisible)) return "somethingWrong";
 
   if (anyAid("verifyPassword") || anyAid("createAccountSubmit")) return "createAccount";
@@ -108,12 +106,15 @@ export function detectPage(): PageKind {
   }
   if (VERIFY_EMAIL_RX.test(body) && !anyAid("password") && !next)
     return "verifyEmail";
-  if (anyAid("autofillWithResume") || anyAid("applyManually")) return "applyMethod";
-
-  // [oh] Workday's own page containers name the step whatever the tenant calls it.
-  const PAGES: [AidKey, PageKind][] = [
-    ["pageReview", "review"], ["pageSelfId", "selfIdentify"], ["pageVoluntary", "voluntaryDisclosures"],
-    ["pageQuestions", "questions"], ["pageMyExp", "myExperience"], ["pageMyInfo", "myInformation"], ["pageAutofill", "resumeUpload"],
+  if (anyAid("autofillWithResume") || anyAid("applyManually") || buttonByText(APPLY_MANUALLY_RX)) return "applyMethod";
+  const PAGES = [
+    ["pageReview", "review"],
+    ["pageSelfId", "selfIdentify"],
+    ["pageVoluntary", "voluntaryDisclosures"],
+    ["pageQuestions", "questions"],
+    ["pageMyExp", "myExperience"],
+    ["pageMyInfo", "myInformation"],
+    ["pageAutofill", "resumeUpload"]
   ];
   for (const [key, kind] of PAGES) if (anyAid(key)) return kind;
 

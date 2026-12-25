@@ -33,13 +33,14 @@
  * The engine's own messages (wd:cred:*, wd:progress …) are answered here, in
  * the page, from chrome.storage.local — the service worker never sees them.
  */
+import { within } from "../workday/dom.js";
 import { autoResume, isActive, startRun, stopRun } from "../workday/engine.js";
 import { activeStepName, detectPage, hasWorkdayApp, isWorkdayHost, tenantHost } from "../workday/detect.js";
 import { getProfile as getEngineProfile, normalizeProfile } from "../workday/store.js";
 import { setHooks, type Outcome } from "../workday/ohHooks.js";
 import { setDate, type ControlKind } from "../workday/controls.js";
 import { SENSITIVE_RX } from "../workday/answers.js";
-import { pickDegreeOption } from "../workday/steps.js";
+import { pickDegreeOption, pickSchool } from "../workday/steps.js";
 import { DEFAULT_WD_SETTINGS, type PageKind, type Profile, type RunState, type StoredDoc, type WorkdaySettings } from "../workday/types.js";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -70,9 +71,6 @@ const say = (msg: string) => {
 let logShown = 0;                        // engine log lines already printed (per run)
 const W = window as Any;
 
-function within<T>(p: Promise<T>, ms: number): Promise<T | null> {
-  return Promise.race([p, new Promise<null>((r) => setTimeout(() => r(null), ms))]);
-}
 
 /* ---------------- this tab's job ---------------- */
 
@@ -159,13 +157,25 @@ async function workdayLogin(): Promise<{ email: string; password: string; login:
 
 async function noteSite(state: string) {
   try {
-    const d = await ST.get(LOGIN_KEY);
+    const d = await ST.get([LOGIN_KEY, "ua_created_accounts"]);
     const login: Any = Object.assign({ sites: {} }, d[LOGIN_KEY] || {});
     login.sites = Object.assign({}, login.sites, { [tenantHost()]: { state, ts: Date.now() } });
-    await ST.set({ [LOGIN_KEY]: login });
-  } catch { /* storage unavailable */ }
+    const set2 = { [LOGIN_KEY]: login };
+    if (state === "account") set2.ua_created_accounts = { ...d.ua_created_accounts || {}, [siteKey()]: Date.now() };
+    await ST.set(set2);
+  } catch {
+  }
 }
-
+async function accountKnown(host) {
+  try {
+    const d = await ST.get([LOGIN_KEY, "ua_created_accounts"]);
+    const made = d.ua_created_accounts || {};
+    if (made[siteKey(host)] || made[host]) return true;
+    return Object.entries(d[LOGIN_KEY]?.sites || {}).some(([h, s]) => siteKey(h) === siteKey(host) && (s?.state === "account" || s?.state === "verify"));
+  } catch {
+    return false;
+  }
+}
 function createTried(host: string, add = false): boolean {
   try {
     const set = new Set<string>(JSON.parse(sessionStorage.getItem("uaWdCreateTried") || "[]"));
@@ -184,6 +194,11 @@ async function answerWd(msg: Any): Promise<unknown> {
       const site = (login.sites || {})[host] || {};
       const master = email && password ? { email, password } : null;
       if (site.state === "account" || site.state === "verify") return { cred: master, master };
+      // The built-in flow keeps its own record, per employer (wd1 / wd5 alike).
+      // Unread, the two disagreed: "account already created here — switching to
+      // Sign In", then "No saved account — switching to Create Account", round
+      // and round until the job timed out.
+      if (await accountKnown(host)) return { cred: master, master };
       const page = detectPage();
       if (page === "createAccount") createTried(host, true);
       // A new site: go to Create Account first; once that found an existing account, sign in.
@@ -427,9 +442,23 @@ function yesNoDecline(v: string): "yes" | "no" | "decline" {
   if (/^(yes|i have|i am)/.test(s)) return "yes";
   return "decline";
 }
-
-interface CvProfile { work: Profile["work"]; education: Profile["education"]; skills: string[]; languages: Profile["languages"]; summary: string }
-
+/* [ua] v17.74 — Workday's "County" is required on Irish addresses (ING, Equinix,
+   MSD: LazyApply's 17 Nov log stopped 21 jobs on it). With no county in your
+   profile, the county your Irish town is in: its own name for the cities
+   that share one, Co. Dublin for the Dublin suburbs. Nothing for others. */
+const IE_SAME_NAME_COUNTIES = ['dublin', 'cork', 'galway', 'limerick', 'waterford', 'kilkenny', 'sligo', 'wexford', 'carlow', 'longford', 'roscommon', 'monaghan', 'cavan', 'kildare', 'wicklow'];
+const IE_DUBLIN_TOWNS = ['lucan', 'swords', 'tallaght', 'blanchardstown', 'clondalkin', 'dun laoghaire', 'dún laoghaire', 'malahide', 'balbriggan', 'rathfarnham', 'dundrum', 'howth', 'skerries', 'donabate', 'castleknock', 'finglas', 'santry', 'sandyford', 'stillorgan', 'blackrock', 'dalkey', 'killiney', 'portmarnock', 'rush', 'lusk', 'ballyfermot', 'crumlin', 'rathmines', 'ranelagh', 'drumcondra', 'clontarf', 'raheny', 'ballsbridge', 'citywest', 'saggart', 'rathcoole', 'newcastle', 'palmerstown', 'chapelizod', 'glasnevin', 'cabra', 'artane', 'coolock', 'donnybrook', 'terenure', 'templeogue', 'firhouse', 'knocklyon', 'ballinteer', 'leopardstown', 'cherrywood', 'shankill'];
+function irishCountyFor(country, ...places) {
+  if (country && !/^(ie|irl|ireland|republic of ireland|éire|eire)$/i.test(String(country).trim())) return '';
+  for (const raw of places) {
+    const t = String(raw || '').toLowerCase().replace(/^(co\.?|county)\s+/, '').replace(/[,.]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!t) continue;
+    const first = t.split(' ').length <= 3 ? t : '';
+    if (IE_SAME_NAME_COUNTIES.includes(first)) return first.charAt(0).toUpperCase() + first.slice(1);
+    if (IE_DUBLIN_TOWNS.includes(first) || /\bdublin \d{1,2}w?\b|^d\d{1,2}w?$/.test(t)) return 'Dublin';
+  }
+  return '';
+}
 async function buildProfile(): Promise<Profile> {
   const s = await uaProfile();
   const rawCountry = pick(s, "country", "location_country", "country_name");
@@ -462,7 +491,7 @@ async function buildProfile(): Promise<Profile> {
         line1: pick(s, "address", "address_line_1", "address1", "street").split(/\s*[\r\n]+\s*/)[0],
         line2: pick(s, "address_line_2", "address2") || pick(s, "address", "address_line_1", "address1", "street").split(/\s*[\r\n]+\s*/).slice(1).join(", "),
         city: pick(s, "city"),
-        region: pick(s, "state", "region", "province", "county"),
+        region: pick(s, "state", "region", "province", "county") || irishCountyFor(country, pick(s, "city"), pick(s, "address_line_2", "address2")),
         postalCode: pick(s, "postal_code", "zip", "postcode"),
         country,
       },
@@ -480,7 +509,8 @@ async function buildProfile(): Promise<Profile> {
     ...hist,
     answers: {
       authorizedCountries: country ? [country] : [],
-      needsSponsorship: /require|need|yes/.test(visa) && !/not require|no sponsorship|does not/.test(visa),
+      // [ua] v17.72: "I don't need sponsorship" / "no visa required" read as needing it.
+      needsSponsorship: /require|need|yes/.test(visa) && !/\b(no|not|never|without)\b|n't\b|\bdont\b|\bdoesnt\b/.test(visa),
       salaryExpectation: pick(s, "expected_salary", "salary"),
       noticePeriod: pick(s, "notice_period", "notice"),
       earliestStartDate: pick(s, "availability", "start_date"),
@@ -523,7 +553,25 @@ async function buildProfile(): Promise<Profile> {
       if (!p.summary) p.summary = cv.summary;
     }, () => undefined);
   }
-  // A parsed CV or an old import can hold the name in capitals ("MAXMILLIAM"): forms want "Maxmilliam".
+  if (!p.personal.firstName || !p.personal.lastName) {
+    const nm = await cvName().catch(() => null);
+    if (nm) {
+      const add = {};
+      if (!p.personal.firstName) p.personal.firstName = add.first_name = nm.firstName;
+      if (!p.personal.lastName) p.personal.lastName = add.last_name = nm.lastName;
+      console.info(`[UA] Name taken from your CV: ${p.personal.firstName} ${p.personal.lastName} — saved to the extension's Profile`);
+      try {
+        const raw = (await ST.get("ua_profile")).ua_profile;
+        const cur = parse(raw) || {};
+        for (const k of Object.keys(add)) if (String(cur[k] || "").trim()) delete add[k];
+        if (Object.keys(add).length) {
+          const next = { ...cur, ...add };
+          await ST.set({ ua_profile: typeof raw === "string" ? JSON.stringify(next) : next });
+        }
+      } catch {
+      }
+    }
+  }
   for (const k of ["firstName", "lastName", "preferredName"] as const) p.personal[k] = properCase(p.personal[k] || "");
   return p;
 }
@@ -539,7 +587,50 @@ async function savedCv(): Promise<StoredDoc | undefined> {
   const base64 = String(r.base64).split(",").pop() || "";
   return { fileName: r.fileName || r.name || "Resume.pdf", mime: r.mimeType || "application/pdf", base64 };
 }
-
+/* Your name from your own CV, for when no profile has it. The run kept meeting
+   "Given Name(s) / Family Name is required" (30 times an hour) because the
+   saved profile held only an email. Two sources, which must agree when both
+   speak: the file name ("Maxmilliam_Okafor_CV2026….pdf") and the CV's first
+   lines. A job-title line ("Senior Solutions Architect") is never a name. */
+var NAME_STOP = /^(cv|resume|résumé|curriculum|vitae|final|updated|update|new|copy|latest|draft|version|v\d+|en|eng|english|pdf|docx?)$/i;
+var TITLE_WORD = /\b(engineer|manager|architect|developer|analyst|consultant|director|specialist|senior|lead|officer|scientist|designer|head|vp|president|executive|associate|intern|technician|administrator|coordinator|professional|solutions?|sales|product|data|software|cloud)\b/i;
+function nameFromFile(fileName) {
+  const words = String(fileName || "").replace(/\.[a-z0-9]+$/i, "").split(/[_\-\s.]+/).filter((w) => /^\p{L}[\p{L}'’]+$/u.test(w) && !NAME_STOP.test(w));
+  return words.length >= 2 && words.length <= 4 ? words : null;
+}
+function nameFromText(text) {
+  for (const raw of String(text || "").split(/\n/).map((s) => s.trim()).filter(Boolean).slice(0, 6)) {
+    const line = raw.split(/\s{2,}|\s[|•·]\s/)[0].trim();
+    if (/@|\d|resume|curriculum|vitae|\bcv\b/i.test(line) || TITLE_WORD.test(line)) continue;
+    const words = line.split(/\s+/);
+    if (words.length < 2 || words.length > 4) continue;
+    if (words.every((w) => /^\p{Lu}[\p{L}'’\-.]*$/u.test(w))) return words;
+  }
+  return null;
+}
+function pickCvName(fileName, text) {
+  const f = nameFromFile(fileName), t = nameFromText(text);
+  const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+  let w = null;
+  if (f && t) w = t.some((x) => f.some((y) => same(x, y))) ? t : null;
+  else w = t || f;
+  if (!w) return null;
+  return { firstName: properCase(w[0]), lastName: properCase(w[w.length - 1]) };
+}
+// The text read is capped (4s) so the first job never waits on it; past that the file name alone decides.
+async function cvName(budget = 4e3) {
+  const doc = await savedCv().catch(() => void 0);
+  if (!doc) return null;
+  const read = (async () => {
+    if (!W.__ohCv) {
+      await chrome.runtime.sendMessage({ type: "UA_WD_CV_LOAD" }).catch(() => null);
+      for (let i = 0; i < 40 && !W.__ohCv; i++) await new Promise((r2) => setTimeout(r2, 100));
+    }
+    return W.__ohCv ? await W.__ohCv.text(doc.base64, doc.mime) : "";
+  })().catch(() => "");
+  const text = await within(read, budget).catch(() => "") || "";
+  return pickCvName(doc.fileName, text);
+}
 let cvReady: Promise<void> = Promise.resolve();
 let cvReading: Promise<CvProfile | null> | null = null;
 
@@ -616,6 +707,9 @@ async function installHooks(mode: Mode): Promise<void> {
     autoSubmit: () => mode.submit,
     ...(mode.assist ? { advance: () => false, keepExisting: () => true } : {}),
     answer: (label, kind, options) => hostAnswer(label, kind, options, mode),
+    knockout: (label) => {
+      try { return typeof W.__uaWdKnockout === "function" ? W.__uaWdKnockout(label) : null; } catch { return null; }
+    },
     onPage: (run) => onPage(run),
     beforeExperience: () => within(cvReady, 30_000).then(() => undefined),
     onFinish: (run, outcome) => void finish(mode, run, outcome),
@@ -740,9 +834,19 @@ W.__uaWdEngine = {
     return false;
   },
   page: () => lastPage || detectPage(),
-  stop: () => { clearMode(); void stopRun(); },
+  /** The engine is driving this page right now (its own sign-in / create
+   *  account included): the built-in account flow waits instead of clicking
+   *  the other way. */
+  busy: () => isActive(),
+  stop: () => {
+    clearMode();
+    void stopRun();
+  },
   /** Fully Automated is on outside a run here: assist takes the Workday steps. */
-  allowAssist: () => { assistAllowed = true; return assistOn(); },
+  allowAssist: () => {
+    assistAllowed = true;
+    return assistOn();
+  },
   assistOn,
   readCv: () => readCvProfile(),
   /** Workday's month/year date boxes take keystrokes, not a value: the built-in
@@ -750,10 +854,13 @@ W.__uaWdEngine = {
   setDate: (field: HTMLElement, ym: string) => setDate(field, ym).catch(() => false),
   /** "Masters" → the plain master's option, never a specialised one (M.P.H., M.B.A.…). */
   pickDegree: (options: string[], wanted: string) => pickDegreeOption(options, wanted),
+  /** v17.66 — "School or University": your school, else the list's own
+   *  "Other" / "Not Listed". `input` is the search box; false if neither. */
+  pickSchool: (input, name) => {
+    const c = input && (input.closest('[data-automation-id^="formField-"]') || input.closest('[data-automation-id="multiselectInputContainer"]')?.parentElement || input.parentElement);
+    return c ? pickSchool(c, String(name || "")).catch(() => false) : Promise.resolve(false);
+  }
 };
-
-/* ---------------- wiring ---------------- */
-
 if (TOP && isWorkdayHost()) {
   /* Assist, on Review: "Submitting your application in 5…" with Cancel, then Submit. */
   const submitCountdown = (seconds = 3) => {

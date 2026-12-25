@@ -37,15 +37,29 @@ function monthsBetween(a: string, b?: string): number {
   const [by, bm] = b ? b.split("-").map(Number) : [now.getFullYear(), now.getMonth() + 1];
   return Math.max(0, (by - ay) * 12 + ((bm || 1) - (am || 1)));
 }
-
-/** Years of experience overall, or with a named skill when the question mentions one. */
-export function yearsOfExperience(p: Profile, label: string): number {
-  const l = label.toLowerCase();
-  const skill = p.skills.find((s) => s.length > 1 && l.includes(s.toLowerCase()));
-  const roles = skill
-    ? p.work.filter((w) => `${w.title} ${w.bullets.join(" ")}`.toLowerCase().includes(skill.toLowerCase()))
-    : p.work;
-  const months = roles.reduce((m, w) => m + (w.start ? monthsBetween(w.start, w.current ? undefined : w.end) : 0), 0);
+/* v17.77 — your TOTAL career years, the same number every other form gets:
+   the extension's own answer first (your profile editor figure, else your
+   work history), else your roles here with overlapping roles counted once.
+   It used to count only roles mentioning the skill in the question, so a
+   9-year career could answer "2" to "years of Python". */
+export function yearsOfExperience(p, _label) {
+  try {
+    if (typeof window !== "undefined" && typeof window.__uaWdYears === "function") {
+      const own = parseInt(window.__uaWdYears(), 10);
+      if (own > 0 && own < 60) return own;
+    }
+  } catch {
+  }
+  const idx = (s) => { const [y, m] = String(s).split("-").map(Number); return y * 12 + ((m || 1) - 1); };
+  const now = /* @__PURE__ */ new Date(), nowIdx = now.getFullYear() * 12 + now.getMonth();
+  const spans = p.work.filter((w) => w.start).map((w) => [idx(w.start), w.current || !w.end ? nowIdx : idx(w.end)])
+    .filter((s) => !isNaN(s[0]) && !isNaN(s[1]) && s[0] <= s[1]).sort((a, b) => a[0] - b[0]);
+  let months = 0, cur = null;
+  for (const s of spans) {
+    if (!cur || s[0] > cur[1]) { if (cur) months += cur[1] - cur[0]; cur = s.slice(); }
+    else cur[1] = Math.max(cur[1], s[1]);
+  }
+  if (cur) months += cur[1] - cur[0];
   return Math.floor(months / 12);
 }
 
@@ -88,6 +102,13 @@ const CONTACT_RX = new RegExp(
   "iu"
 );
 
+/**
+ * [ua] v17.95 (Citi, Fidelity): "What was your work email / work location?" asks about a job you
+ * had there, not how to reach you now. The host answers from your history; else it stays empty.
+ */
+export const PAST_JOB_RX =
+  /\b(was|were) your\b[^?]{0,30}\b(e-?mail|location|office|work ?site|(employee|staff|worker|personnel|associate) (id|number|no))\b|\b(previous|former|past)\b[^?]{0,30}\be-?mail\b|\b(manager|supervisor|referr\w*|reference|recruiter)\b[^?]{0,20}\be-?mail\b/i;
+
 /** [oh] The listed option a free-form answer means ("Yes" → "Yes, I am authorised"), or null. */
 function optionFor(answer: string, options: string[]): string | null {
   if (!options.length) return answer;
@@ -105,14 +126,24 @@ function optionFor(answer: string, options: string[]): string | null {
   }
   return score >= 0.6 ? best : null;
 }
-
+function startDateInTwoWeeks(now = new Date()) {
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 14);
+  const p2 = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+}
 const RULES: Rule[] = [
-  [Q.sponsorship, (_l, c) => yesNo(c.profile.answers.needsSponsorship)],
-  [Q.authorized, (l, c) => yesNo(authorizedFor(l, c))],
+  /* [ua] v17.73 — your answer: no sponsorship needed in any country. So every
+     sponsorship question is No and every right-to-work question Yes, whatever
+     country it names or the saved profile says. */
+  [Q.sponsorship, () => "No"],
+  [Q.authorized, () => "Yes"],
   [Q.adult, () => "Yes"],
   [Q.salary, (_l, c) => c.profile.answers.salaryExpectation || null],
   [Q.notice, (_l, c) => c.profile.answers.noticePeriod || null],
-  [Q.startDate, (_l, c) => c.profile.answers.earliestStartDate || null],
+  /* v17.66 — your rule: on Workday a start DATE is two weeks from the day the
+     application is filled in. A date box gets that date; a text box or list
+     keeps your saved availability, else "2 weeks". */
+  [Q.startDate, (_l, c, _o, kind) => kind === "date" ? startDateInTwoWeeks() : c.profile.answers.earliestStartDate || "2 weeks"],
   [Q.relocate, (_l, c) => yesNo(c.profile.answers.willingToRelocate)],
   [Q.hybrid, (_l, c) => yesNo(c.profile.answers.openToHybrid)],
   [Q.onsite, (_l, c) => yesNo(c.profile.answers.openToOnsite)],
@@ -151,15 +182,16 @@ export function eeoWanted(v: string): string {
   if (v === "no") return "No";
   return v;
 }
-
-export async function resolveAnswer(
-  label: string,
-  kind: ControlKind,
-  options: string[],
-  ctx: AnswerCtx,
-  llm: (system: string, prompt: string) => Promise<string>
-): Promise<Answer | null> {
+export async function resolveAnswer(label, kind, options, ctx, llm) {
   const norm = normalizeLabel(label);
+  /* [ua] v17.72: a yes/no question with one safe answer (sponsorship, right to
+     work, a second citizenship, export control) is decided by the host's rules
+     first — before a saved answer or the AI could put "Yes" on it. */
+  if (hooks.knockout && options.length) {
+    const k = await Promise.resolve(hooks.knockout(label)).catch(() => null);
+    const hit = k ? options.find((o) => similarity(o, k) >= 0.85) : null;
+    if (hit) return { answer: hit, source: "rule" };
+  }
   const bank = await getAnswerBank();
   const saved =
     bank[norm] ??
@@ -174,6 +206,12 @@ export async function resolveAnswer(
     const a = await hooks.answer(label, kind, options).catch(() => null);
     const pick = a ? optionFor(a, options) : null;
     if (pick) return { answer: pick, source: "host" };
+  }
+
+  if (PAST_JOB_RX.test(label)) {
+    const a = !options.length && hooks.answer ? await hooks.answer(label, kind, options).catch(() => null) : null;
+    if (a) return { answer: a, source: "host" };
+    if (!options.length) return null;
   }
 
   if (SENSITIVE_RX.test(label)) return null;

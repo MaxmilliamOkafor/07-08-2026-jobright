@@ -8,10 +8,10 @@
  * unless a host sets hooks.autoSubmit for an unattended run ([oh] marks those
  * additions; see ohHooks.ts).
  */
-import { Aborted, NeedsHuman, byAid, humanClick, isVisible, labelOf, qa, setAbort, sleep, text, waitFor, waitStable } from "./dom.js";
+import { Aborted, NeedsHuman, buttonByText, byAid, humanClick, isVisible, labelOf, qa, setAbort, sleep, text, waitFor, waitStable, within } from "./dom.js";
 import { enableTrustedFallback, readValue } from "./controls.js";
 import { activeStepName, detectPage, errorMessages, isSubmitButton, jobKeyFor, nextButton, reqIdFromUrl, scrapeJob, tenantHost } from "./detect.js";
-import { APPLY_TEXT_RX } from "./i18n.js";
+import { APPLY_MANUALLY_RX, APPLY_TEXT_RX } from "./i18n.js";
 import { handleCreateAccount, handleSignIn } from "./auth.js";
 import { addFlag, pickCv, type Ctx } from "./context.js";
 import {
@@ -121,10 +121,9 @@ async function buildCtx(run: RunState): Promise<Ctx> {
       broadcast(run);
     },
     async llm(system, prompt) {
-      const r = (await chrome.runtime.sendMessage({ type: "wd:llm", system, prompt, json: true, maxTokens: 600 })) as
-        | { ok: true; text: string }
-        | { ok: false; error: string };
-      if (!r?.ok) throw new Error(r ? r.error : "LLM unavailable");
+      // Capped: an answer that never came held My Information for 2 minutes in silence.
+      const r = await within(chrome.runtime.sendMessage({ type: "wd:llm", system, prompt, json: true, maxTokens: 600 }), 2e4);
+      if (!r?.ok) throw new Error(r ? r.error : "LLM unavailable or too slow");
       return r.text;
     },
     async save() {
@@ -138,8 +137,12 @@ async function buildCtx(run: RunState): Promise<Ctx> {
 type StepResult = "next" | "continue" | "stop";
 
 async function clickNext(ctx: Ctx): Promise<StepResult> {
-  const btn = nextButton();
+  // A slow Workday page draws its footer late: wait for it rather than give up at once.
+  const btn = nextButton() ?? await waitFor(nextButton, 8e3, 250).catch(() => null);
   if (!btn) throw new NeedsHuman("Couldn't find the Next / Save and Continue button.");
+  // [ua] v17.82 — Submit on a step that is not Review (a one-step application, or a
+  // tenant whose last step has another name): this is the last step. It used to end
+  // the run with no word, and the host reported "stopped without finishing".
   // [ua] v17.82 — Submit on a step that is not Review (a one-step application, or a
   // tenant whose last step has another name): this is the last step. It used to end
   // the run with no word, and the host reported "stopped without finishing".
@@ -183,15 +186,30 @@ function pageFilled(ctx: Ctx): StepResult {
   void ctx.save();
   return "stop";
 }
-
 async function fillAndNext(ctx: Ctx, handler?: (c: Ctx) => Promise<void>): Promise<StepResult> {
+  // The step bar can say "My Information" before its fields are drawn; filling
+  // then found nothing and went straight to looking for Next.
+  // [ua] v17.95 — up to 20 s on a slow tenant; a step with only "Add" buttons or an upload box is drawn too.
+  await waitFor(() => qa('[data-automation-id^="formField-"], [data-automation-id="Add"], [data-automation-id="add-button"], input[type="file"]').some(isVisible) || qa("button").some((b) => isVisible(b) && /^\s*add( another)?\b/i.test(text(b))), 2e4, 250).catch(() => null);
   if (handler) await handler(ctx);
   await genericFill(ctx);
   await ctx.save();
   const flags = requiredFlagsHere(ctx);
   if (hooks.advance && !hooks.advance() && !flags.length) return pageFilled(ctx); // [oh]
   if (flags.length) {
-    throw new NeedsHuman(`Answer ${flags.length} field(s) on this page, then click Resume: ${flags.map((f) => f.label).join(", ").slice(0, 300)}`);
+    const ask = `Answer ${flags.length} field(s) on this page, then click Resume: ${flags.map((f) => f.label).join(", ").slice(0, 300)}`;
+    // [ua] v17.91: never stop before trying Next. Workday refuses the page
+    // when a field it needs is empty, and the run stops only then. The last
+    // step (Submit) still stops first: nothing is sent with fields open.
+    const b0 = nextButton();
+    if (b0 && isSubmitButton(b0)) throw new NeedsHuman(ask);
+    ctx.log(`Going on past ${flags.length} open field(s): ${flags.map((f) => f.label).join(", ").slice(0, 200)}`, "warn");
+    try {
+      return await clickNext(ctx);
+    } catch (e) {
+      if (e instanceof NeedsHuman) throw new NeedsHuman(`${e.message} (open: ${flags.map((f) => f.label).join(", ").slice(0, 200)})`);
+      throw e;
+    }
   }
   return clickNext(ctx);
 }
@@ -232,8 +250,8 @@ async function handlePage(ctx: Ctx, page: PageKind): Promise<StepResult> {
       await waitForExternalDocs(ctx);
       // [ua] Always "Apply Manually" — never "Autofill with Resume" or "Use My Last Application"
       // (Workday's parse of the CV and an old application both bring in wrong data).
-      const btn = byAid("applyManually");
-      if (!btn) throw new NeedsHuman("Choose \"Apply Manually\", then click Resume.");
+      const btn = byAid("applyManually") ?? buttonByText(APPLY_MANUALLY_RX);
+      if (!btn) throw new NeedsHuman('Choose "Apply Manually", then click Resume.');
       ctx.log("Apply method: Apply Manually");
       await humanClick(btn);
       await waitStable(600);
@@ -262,7 +280,14 @@ async function handlePage(ctx: Ctx, page: PageKind): Promise<StepResult> {
     case "selfIdentify":
       return fillAndNext(ctx, selfIdentify);
     case "review": {
-      const missing = reviewDiff(ctx);
+      // [ua] v17.95 — the summary is drawn a piece at a time: give it up to 8 s before calling anything missing.
+      let missing = reviewDiff(ctx);
+      for (let t = 0, same = 0; missing.length && t < 16 && same < 4; t++) {
+        await sleep(500);
+        const now = reviewDiff(ctx);
+        same = now.length === missing.length ? same + 1 : 0; // 2 s with nothing new: it is drawn
+        missing = now;
+      }
       if (missing.length) ctx.log(`Not visible on Review (check): ${missing.join(", ")}`, "warn");
       if (ctx.run.llmFilled.length) ctx.log(`AI-answered (please check): ${ctx.run.llmFilled.map((x) => x.label).join("; ")}`, "warn");
       const btn = nextButton();
@@ -272,11 +297,27 @@ async function handlePage(ctx: Ctx, page: PageKind): Promise<StepResult> {
     case "submitted":
       await markSubmitted(ctx.run);
       return "stop";
-    case "candidateHome":
+    case "candidateHome": {
+      // [ua] v17.95 — signing in (or verifying the email) can land here instead of on the job:
+      // go back to this job's application, at most 3 times.
+      const posting = String(ctx.job?.url || "").replace(/[?#].*$/, "").replace(/\/apply(\/.*)?$/, "").replace(/\/$/, "");
+      const k = `ua-wd-home|${ctx.run.jobKey ?? ""}`;
+      const n = Number(sessionStorage.getItem(k) || 0);
+      if (/\/job\//.test(posting) && new URL(posting, location.href).host === location.host && n < 3) {
+        sessionStorage.setItem(k, String(n + 1));
+        await ctx.save();
+        ctx.log("On your Workday home page — going back to this job's application");
+        location.href = `${posting}/apply/applyManually`;
+        await sleep(10000);
+        return "stop";
+      }
       throw new NeedsHuman("You're on your candidate home page. Open the job (or the draft under My Applications), then click Resume.");
+    }
     case "alreadyApplied":
       // [ua] Workday blocks a second application to the same job: nothing to fill, nothing to retry.
       throw new Error("You have already applied for this job (Workday allows one application per job)");
+    case "jobGone":
+      throw new Error("The job no longer exists — the posting was taken down");
     case "somethingWrong": {
       // [ua] "Something went wrong. Please refresh the page and try again." — refresh, at most twice per job.
       const k = `ua-wd-refresh|${location.pathname}`;
@@ -296,14 +337,49 @@ async function handlePage(ctx: Ctx, page: PageKind): Promise<StepResult> {
       await sleep(10000);
       return "stop";
     }
-    default:
+    default: {
+      // 22 jobs in one evening paused here: right after signing in (Workday's bar
+      // still on "Create Account/Sign In") and on postings whose Apply never
+      // opened. The way on is nearly always one of these, in this order.
       ctx.run.attempts++;
-      if (ctx.run.attempts > 5) throw new NeedsHuman("Unrecognised page. Move to the next step yourself, then click Resume.");
+      const choice = byAid("applyManually") ?? buttonByText(APPLY_MANUALLY_RX) ?? byAid("useLastApplication");
+      if (choice && isVisible(choice)) {
+        ctx.log(`Apply method: ${text(choice) || "Apply Manually"}`);
+        await humanClick(choice);
+        await waitStable(600);
+        return "next";
+      }
+      if (ctx.run.attempts <= 3 && !qa('[data-automation-id^="formField-"]').some(isVisible)) {
+        const apply = byAid("applyButton") ?? qa("a, button").find((b) => isVisible(b) && APPLY_TEXT_RX.test(text(b)));
+        if (apply && isVisible(apply)) {
+          ctx.log("Pressing Apply");
+          await humanClick(apply);
+          await waitStable(600);
+          return "next";
+        }
+      }
+      if (ctx.run.attempts === 8) {
+        const url = manualApplyUrl(location.href);
+        const k = `ua-wd-manual|${url}`;
+        if (url && url !== location.href.replace(/[?#].*$/, "") && !sessionStorage.getItem(k)) {
+          sessionStorage.setItem(k, "1");
+          ctx.log("Page never became the application — opening it directly (Apply Manually)", "warn");
+          await ctx.save();
+          location.href = url;
+          await sleep(1e4);
+          return "stop";
+        }
+      }
+      if (ctx.run.attempts > 12) throw new NeedsHuman("Unrecognised page. Move to the next step yourself, then click Resume.");
       await sleep(1500);
       return "continue";
+    }
   }
 }
-
+function manualApplyUrl(href) {
+  const base = String(href).replace(/[?#].*$/, "").replace(/\/apply(\/.*)?$/, "").replace(/\/$/, "");
+  return /\/job\//.test(base) ? `${base}/apply/applyManually` : "";
+}
 async function loop(run: RunState) {
   if (active) return;
   active = true;
@@ -319,6 +395,7 @@ async function loop(run: RunState) {
         run.attempts = 0;
         resetHandled();
         run.flags = run.flags.filter((f) => f.page !== page);
+        run.autoTries = 0;
         ctx.log(`Page: ${page}${activeStepName() ? ` (${activeStepName()})` : ""}`);
         hooks.onPage?.(run); // [oh]
       }
@@ -333,11 +410,27 @@ async function loop(run: RunState) {
       run.status = "idle";
       run.pauseReason = undefined;
       ctx.log("Stopped");
-    } else if (err instanceof NeedsHuman) {
-      run.status = "paused";
+    } else if (err instanceof NeedsHuman && (run.autoTries || 0) < AUTO_TRIES.length) {
+      // [ua] v17.91 (21 Dec 2026, Max: "in general i dont need 'Workday
+      // autopilot · Needs you', just resume without needing my manual
+      // effort"): no stop waits for a Resume click. The run tries again by
+      // itself after a short wait (a slow upload, a late field, a CAPTCHA
+      // or email link that clears), a few times on each page.
+      const wait = AUTO_TRIES[run.autoTries || 0];
+      run.autoTries = (run.autoTries || 0) + 1;
+      run.status = "retrying";
       run.pauseReason = err.reason;
-      ctx.log(`Paused: ${err.reason}`, "warn");
-      notify("Workday autopilot needs you", err.reason);
+      ctx.log(`Trying again by itself in ${Math.round(wait / 1e3)} s (${run.autoTries}/${AUTO_TRIES.length}): ${err.reason}`, "warn");
+      await saveRun(run);
+      broadcast(run);
+      scheduleAutoRetry(wait);
+      return;
+    } else if (err instanceof NeedsHuman) {
+      // Every retry on this page used: the job ends here and the queue moves
+      // on. Nothing waits for you.
+      run.status = "paused";
+      run.pauseReason = `Gave up after ${AUTO_TRIES.length} tries by itself: ${err.reason}`;
+      ctx.log(`Gave up on this job, moving on: ${err.reason}`, "warn");
     } else {
       run.status = "error";
       run.pauseReason = (err as Error).message;
@@ -350,7 +443,16 @@ async function loop(run: RunState) {
     active = false;
   }
 }
-
+var AUTO_TRIES = [5e3, 1e4, 2e4, 3e4, 45e3, 6e4];
+var autoRetryTimer;
+function scheduleAutoRetry(wait) {
+  if (autoRetryTimer) clearTimeout(autoRetryTimer);
+  autoRetryTimer = setTimeout(async () => {
+    autoRetryTimer = void 0;
+    const run = await getRun(tenantHost());
+    if (run && run.status === "retrying" && !active) void resumeRun(true);
+  }, wait);
+}
 /** Filled, not sent: Submit is highlighted for you and the host is told "review". */
 async function holdForReview(ctx: Ctx, btn: HTMLElement | null): Promise<StepResult> {
   if (btn) highlightSubmit(btn);
@@ -372,6 +474,8 @@ async function submitOrHold(ctx: Ctx, btn: HTMLElement): Promise<StepResult> {
 
 /** [oh] Unattended runs: press Submit and wait for Workday's confirmation. */
 async function submitApplication(ctx: Ctx, btn: HTMLElement, from: PageKind = "review"): Promise<StepResult> {
+  // [ua] v17.88 — Job Genie still tailoring this job's CV and cover letter: wait for it.
+  try { if (globalThis.__uaJgWait) await globalThis.__uaJgWait((m) => ctx.log(m)); } catch (_) {}
   ctx.log("Submitting the application");
   await humanClick(btn);
   await sleep(500);
@@ -445,11 +549,11 @@ export async function startRun(jobKey?: string | null) {
   void loop(run);
   return run;
 }
-
-/** Continue after the user fixed things; saves their answers to flagged fields. */
-export async function resumeRun() {
+/** Continue after a pause; saves your answers to flagged fields. auto: the run's own retry. */
+export async function resumeRun(auto = false) {
   const host = tenantHost();
-  const run = (await getRun(host)) ?? newRun(host, null);
+  const run = await getRun(host) ?? newRun(host, null);
+  if (!auto) run.autoTries = 0;
   for (const f of run.flags) {
     const c = qa('[data-automation-id^="formField-"]').find((x) => isVisible(x) && labelOf(x) === f.label);
     const v = c ? readValue(c) : "";
@@ -474,6 +578,7 @@ export async function resumeRun() {
 
 export async function stopRun() {
   setAbort(true);
+  if (autoRetryTimer) { clearTimeout(autoRetryTimer); autoRetryTimer = void 0; }
   const run = await getRun(tenantHost());
   if (run && !active) {
     run.status = "idle";
@@ -488,7 +593,8 @@ export async function autoResume() {
   if (!run) return;
   renderOverlay(run);
   if (run.status === "review") watchForSubmission();
-  if (run.status === "running" && Date.now() - run.updatedAt < 30 * 60_000) {
+  if (run.status === "retrying") scheduleAutoRetry(Date.now() - run.updatedAt < 30 * 6e4 ? 3e3 : 0);
+  if (run.status === "running" && Date.now() - run.updatedAt < 30 * 6e4) {
     await waitStable(800);
     void loop(run);
   }

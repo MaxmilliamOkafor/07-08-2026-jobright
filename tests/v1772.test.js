@@ -57,7 +57,7 @@ console.log('The Workday engine asks our rules first');
 ok(/window\.__uaWdKnockout = \(label\) => \{/.test(src) && /if \(isManualAnswer\(label, null\)\) return null;/.test(src.slice(src.indexOf('window.__uaWdKnockout'))), 'host hook, leaving hand-typed answers alone');
 const ra = eng.slice(eng.indexOf('async function resolveAnswer('));
 ok(ra.indexOf('hooks.knockout') > 0 && ra.indexOf('hooks.knockout') < ra.indexOf('getAnswerBank()'), 'resolveAnswer: knockout before the saved answers (and the AI)');
-ok(/knockout: \(label\) => \{\s*try \{ return typeof W\.__uaWdKnockout === "function"/.test(eng), 'installHooks wires it');
+ok(/knockout: \(label\) => \{\s*try \{\s*return typeof W\.__uaWdKnockout === "function"/.test(eng), 'installHooks wires it');
 
 console.log('"needs sponsorship" read from your profile');
 const m = eng.match(/needsSponsorship: (\/require\|need\|yes\/\.test\(visa\) && !\/[^\n]*\/\.test\(visa\)),/);
@@ -95,7 +95,7 @@ console.log('v17.74 — lessons from LazyApply\'s 17 Nov log');
     const pick = (re) => { const i = lines.findIndex((l) => re.test(l)); return lines[i]; };
     const fnStart = lines.findIndex((l) => /^  function irishCountyFor\(/.test(l));
     const fnEnd = lines.findIndex((l, i) => i > fnStart && l === '  }');
-    const cf = fnStart > 0 && new Function(pick(/^  const IE_SAME_NAME_COUNTIES = /) + pick(/^  const IE_DUBLIN_TOWNS = /) + lines.slice(fnStart, fnEnd + 1).join('\n') + '\nreturn irishCountyFor;')();
+    const cf = fnStart > 0 && new Function(pick(/^  (?:const|var) IE_SAME_NAME_COUNTIES = /) + pick(/^  (?:const|var) IE_DUBLIN_TOWNS = /) + lines.slice(fnStart, fnEnd + 1).join('\n') + '\nreturn irishCountyFor;')();
     ok(cf && cf('Ireland', 'Lucan') === 'Dublin' && cf('IE', 'Dublin 15') === 'Dublin' && cf('Ireland', 'Cork') === 'Cork' && cf('Ireland', 'Galway') === 'Galway', label + ': Lucan / Dublin 15 → Dublin, Cork, Galway');
     ok(cf && cf('Ireland', 'Athlone') === '' && cf('United Kingdom', 'Dublin') === '', label + ': unknown town or not Ireland → nothing guessed');
   }
@@ -140,10 +140,11 @@ console.log('v17.77 — answers built from your profile (ATS ranking)');
   new Function('exports', `${reLines}
     const DEFAULTS = { years: '7', cover: 'GENERIC COVER', why: 'GENERIC WHY', salary: '60000' };
     let _policyProfile = {}; let __co = '', __ti = '';
+    const location = { hostname: 'x.com' }, document = {};
     function pageCompanyName() { return __co; } function pageJobTitle() { return __ti; }
     ${body('monthIndexOf')}${body('profileRoles')}${body('careerYears')}${body('profileSkills')}
     ${line(/^  function listJoin\(/)}
-    ${body('profileFactsText')}${body('profileCoverText')}${body('defaultCover')}${body('elaborateAnswer')}
+    ${body('profileFactsText')}${src.slice(src.indexOf('  function tidyEmployer('), src.indexOf('  function profileCoverText('))}${body('profileCoverText')}${body('defaultCover')}${body('elaborateAnswer')}
     ${line(/^  const SALARY_NEGOTIABLE = /)}
     ${body('salaryNegotiableFor')}${body('yearsAnswer')}${body('whyAnswer')}
     Object.assign(exports, { careerYears, yearsAnswer, profileFactsText, defaultCover, elaborateAnswer, salaryNegotiableFor, whyAnswer, SALARY_NEGOTIABLE,
