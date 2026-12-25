@@ -140,6 +140,9 @@ node tests/v1793.test.js "$EXT" || fails=$((fails + 1))
 step "Faults found on live forms (v17.94)"
 node tests/v1794.test.js "$EXT" || fails=$((fails + 1))
 
+step "Workday improvements from Job Genie; the engine matches its source (v17.95)"
+node tests/v1795.test.js "$EXT" || fails=$((fails + 1))
+
 step "Queue engine (service worker)"
 node tests/orchestrator.test.js "$EXT/ua-orchestrator.js" || fails=$((fails + 1))
 

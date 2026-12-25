@@ -52,7 +52,7 @@ console.log('Verification-code wall with no mailbox: skip now, with the reason')
 console.log('v17.66 — Workday start date: two weeks from the day you apply');
 {
   const eng = fs.readFileSync(path.join(EXT, 'ua-wd-engine.js'), 'utf8');
-  const m = /function startDateInTwoWeeks\(now = new Date\(\)\) \{[\s\S]*?\n  \}/.exec(eng);
+  const m = /function startDateInTwoWeeks\(now = (?:\/\* @__PURE__ \*\/ )?new Date\(\)\) \{[\s\S]*?\n  \}/.exec(eng);
   ok(!!m, 'engine has startDateInTwoWeeks');
   const f = m && new Function(m[0] + '\nreturn startDateInTwoWeeks;')();
   ok(f && f(new Date(2026, 10, 12)) === '2026-11-26', '12 Nov 2026 → 2026-11-26');

@@ -22,11 +22,14 @@ import {
 } from "./dom.js";
 import {
   checkInGroup,
+  dateValue,
+  fileInputFor,
   kindOf,
   multiselectPick,
   multiselectSelected,
   optionLabel,
   optionsOf,
+  promptOptions,
   readValue,
   selectDropdown,
   selectRadio,
@@ -66,10 +69,26 @@ async function translateChoice(ctx: Ctx, c: HTMLElement, value: string): Promise
   try {
     const reply = await ctx.llm(
       `Pick the option that means the same as the given value (the form may be in another language). Return ONLY JSON {"option": string|null} with the option copied verbatim, or null if none fits.`,
-      `VALUE: ${value}\nFIELD: ${labelOf(c)}\nOPTIONS: ${JSON.stringify(options.slice(0, 150))}`
+      `VALUE: ${value}
+FIELD: ${labelOf(c)}
+OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     );
-    const pick = (JSON.parse(reply.match(/\{[\s\S]*\}/)?.[0] ?? "{}") as { option?: string | null }).option;
-    const exact = pick ? options.find((o) => o === pick || similarity(o, pick) >= 0.95) : undefined;
+    const pick = JSON.parse(reply.match(/\{[\s\S]*\}/)?.[0] ?? "{}").option;
+    let exact = pick ? options.find((o) => o === pick || similarity(o, pick) >= 0.95) : void 0;
+    // A science degree is never an arts one, or the reverse: CrowdStrike got
+    // "Master of Science, AI and ML" → "Master of Arts (MA)". Then take the
+    // plain "Master's" / "Bachelor's" option if the list has one, else leave it.
+    const sci = (s) => /\bscience\b|\b[mb]\.?\s?sc\b|\(m?b?sc?\)|\bm\.?s\.?$|\bb\.?s\.?$|\bms\b|\bbs\b/i.test(s);
+    const art = (s) => /\barts?\b|\([mb]\.?a\.?\)|\b[mb]\.?a\.?$/i.test(s) && !/\bbusiness\b|\bmba\b/i.test(s);
+    if (exact && ((sci(value) && art(exact) && !sci(exact)) || (art(value) && sci(exact) && !art(exact)))) {
+      // Marmon's list had no plain "Master's", so the degree was left blank:
+      // a same-level option of the right kind first, then one naming only the level.
+      const lvl = /master|\bm\.?sc?\b|\bms\b/i.test(value) ? /\bmaster|\bgraduate\b|\bpost-?graduate\b/i : /bachelor|\bb\.?sc?\b|\bbs\b/i.test(value) ? /\bbachelor|\bundergraduate\b/i : null;
+      const right = (o) => sci(value) ? sci(o) && !art(o) : art(o) && !sci(o);
+      const plain = (o) => !sci(o) && !art(o) && !/\b(business|mba|education|fine|laws?|engineering|philosophy|public|social|nursing|divinity|music|architecture)\b/i.test(o);
+      exact = lvl ? options.find((o) => lvl.test(o) && right(o)) ?? options.find((o) => lvl.test(o) && plain(o)) : void 0;
+      if (!exact) { ctx.log(`"${value}": no matching option ("${pick}" is a different degree)`); return false; }
+    }
     if (!exact) return false;
     ctx.log(`"${value}" → "${exact}" (translated option)`);
     return writeValue(c, exact);
@@ -105,8 +124,7 @@ const skillsTried = new Set<string>();
 function caseOnly(a: string, b: string): boolean {
   return a !== b && a.trim().toLowerCase() === b.trim().toLowerCase();
 }
-
-async function fill(ctx: Ctx, key: AidKey, value: string | undefined, root: ParentNode = document): Promise<boolean> {
+async function fill(ctx: Ctx, key: AidKey, value: string | undefined, root: ParentNode = document, force = false): Promise<boolean> {
   const el = field(key, root);
   if (!el) return false;
   const c = containerOf(el);
@@ -114,12 +132,24 @@ async function fill(ctx: Ctx, key: AidKey, value: string | undefined, root: Pare
   if (!value) return false;
   const existing = readValue(kindOf(c) === "none" ? el : c);
   const keep = existing && (touched.has(c) || (!TENANT_DEFAULTS.has(key) && !caseOnly(existing, value)));
-  if (hooks.keepExisting?.() && keep) return true; // [oh] yours stays
+  // [ua] Work / education entries: the profile wins over what Workday's CV
+  // parser pre-filled (the same job twice, another job's company), unless you
+  // edited the field yourself.
+  if (force && existing && !touched.has(c) && same(existing, value)) return true;
+  if (hooks.keepExisting?.() && keep && !(force && !touched.has(c))) return true;
   await pace(ctx);
   let ok = await writeValue(kindOf(c) === "none" ? el : c, value).catch((e) => {
     if (e instanceof NeedsHuman) return false;
     throw e;
   });
+  // Irish / UK county lists say "Co. Dublin" / "County Dublin", not "Dublin" (Intel).
+  if (!ok && key === "region" && kindOf(c) === "dropdown") {
+    const base = String(value).replace(/^(co\.?|county)\s+/i, "").replace(/\s+county$/i, "");
+    for (const v of [base, `Co. ${base}`, `County ${base}`, `${base} County`, `Co ${base}`]) {
+      if (v === value) continue;
+      if (ok = await writeValue(c, v).catch(() => false)) break;
+    }
+  }
   if (!ok && ["dropdown", "radio", "checkboxGroup"].includes(kindOf(c))) ok = await translateChoice(ctx, c, value);
   if (!ok) {
     const label = labelOf(c) || key;
@@ -222,7 +252,10 @@ async function pruneIncomplete(ctx: Ctx, sectionEl: HTMLElement, anchor: AidKey)
     await waitStable(300, 5000);
   }
 }
-
+function thisMonth() {
+  const n = new Date();
+  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}`;
+}
 /**
  * [oh] The most recent role with a start date and no end date is the one you are in now: tick
  * "I currently work here" (Workday then drops the end date it was asking for). Whoever filled
@@ -232,7 +265,19 @@ async function markCurrentRole(ctx: Ctx, sectionEl: HTMLElement): Promise<void> 
   const first = blocks(sectionEl, "jobTitleF")[0];
   if (!first) return;
   const box = field("currentlyF", first);
-  if (!box) return;
+  if (!box) {
+    // v17.62: no "I currently work here" box on this tenant. Workday then
+    // requires To; a current role ends "this month" (shi.wd12: "The field
+    // To is required" stopped the engine and the job timed out at 300s).
+    const start0 = dateContainer(first, "start");
+    const end0 = dateContainer(first, "end");
+    if (start0 && readValue(start0) && end0 && !readValue(end0)) {
+      handled.add(end0);
+      if (await setDate(end0, thisMonth())) ctx.log('Set To to this month on your most recent role (no end date, and this site has no "I currently work here" box)');
+      await waitStable(300, 4e3);
+    }
+    return;
+  }
   const c = containerOf(box);
   if (readValue(c) === "true") return;
   const start = dateContainer(first, "start");
@@ -284,8 +329,21 @@ export function nationalNumber(raw: string, countryCode = ""): string {
  * category your source sits in, then the source; failing that, a job board
  * (Workday guide §3/§5: "LinkedIn, else Job Board").
  */
+/**
+ * [ua] v17.95 (Citi, 25 Dec 2026): "104 Job Board (Taiwan)" was taken for "Job Board".
+ * A board named for a country other than yours is not how you heard.
+ */
+const PLACE_RX = /\b(taiwan|china|hong kong|japan|korea|india|singapore|malaysia|indonesia|philippines|thailand|vietnam|australia|new zealand|canada|usa?|united states|mexico|brazil|argentina|chile|colombia|peru|uk|united kingdom|ireland|germany|france|spain|portugal|italy|netherlands|belgium|luxembourg|switzerland|austria|poland|czech\w*|slovakia|hungary|romania|bulgaria|greece|turkey|israel|uae|dubai|saudi arabia|egypt|south africa|nigeria|kenya|sweden|norway|denmark|finland|iceland|estonia|latvia|lithuania|ukraine|russia|apac|latam|asia|africa|middle east|north america)\b/i;
+export function foreignBoard(option: string, home: string): boolean {
+  const m = String(option || "").match(/\(([^)]+)\)\s*$/) ?? String(option || "").match(/\s[-–]\s([^-–]+)$/);
+  if (!m || !PLACE_RX.test(m[1])) return false;
+  const h = String(home || "").trim().toLowerCase();
+  return !(h && m[1].toLowerCase().includes(h));
+}
+
 async function sourceFallback(ctx: Ctx, c: HTMLElement): Promise<boolean> {
   const src = ctx.profile.answers.source;
+  const avoid = (o: string) => foreignBoard(o, ctx.profile.personal.address.country);
   // Your source inside its category first; then a job board, taking "Other" (or its
   // first entry) when the board is itself a folder.
   const paths: [string[], boolean][] = [
@@ -298,14 +356,40 @@ async function sourceFallback(ctx: Ctx, c: HTMLElement): Promise<boolean> {
     [["Online Job Board", "Other"], true],
     [["Job Posting", "Other"], true],
     [["Website", "Other"], true],
+    // JLL and others: other names for the same branches, then any "Other".
+    [["Social Media Sites", src], false],
+    [["Professional Networking Site", src], false],
+    [["Online Advertisement", src], false],
+    [["Career Site", "Other"], true],
+    [["Company Website", "Other"], true],
+    [["Other", "Other"], true]
   ];
+  /* v17.95 — read the list once and try only the branches it has. Each branch it does not have
+     cost a full wait: 15 of them used up the time of a job whose list has no LinkedIn. */
+  const top = kindOf(c) === "dropdown" ? [] : await promptOptions(c);
+  const has = (name: string) => !top.length || top.length >= 30 || top.some((o) => !avoid(o) && similarity(o, name) >= 0.75);
   for (const [path, fallbackFirst] of paths) {
-    if (await multiselectPick(c, path[path.length - 1], { path, min: 0.75, fallbackFirst })) {
+    if (!has(path[0])) continue;
+    if (await multiselectPick(c, path[path.length - 1], { path, min: 0.75, fallbackFirst, avoid })) {
       ctx.log(`How did you hear about us → ${multiselectSelected(c).join(", ") || path.join(" › ")}`);
       return true;
     }
   }
-  for (const v of ["Job Board", "Online Job Board", "Social Media", "Internet"]) if (await selectDropdown(c, v, 0.75)) return true;
+  const listed = kindOf(c) === "dropdown" ? (await optionsOf(c).catch(() => [] as string[])).filter((o) => !avoid(o)) : [];
+  for (const v of [`${src} Job Posting`, "Job Board", "Online Job Board", "Social Media", "Internet", "Company Website", "Career Site", "Careers Website", "Other"]) {
+    const hit = listed.filter((o) => similarity(o, v) >= 0.75).sort((a, b) => similarity(b, v) - similarity(a, v))[0];
+    if (hit && (await selectDropdown(c, hit, 0.95))) return true;
+    if (!listed.length && (await selectDropdown(c, v, 0.75))) return true;
+  }
+  if (top.length) {
+    for (const v of ["Company Website", "Career Site", "Careers Website", "Website", "Internet", "Other"]) {
+      const hit = top.find((o) => !avoid(o) && similarity(o, v) >= 0.75);
+      if (hit && (await multiselectPick(c, hit, { min: 0.95, avoid }))) return true;
+    }
+    // Nothing close: the first entry that claims nothing untrue (no referral, recruiter, event or foreign board).
+    const plain = isRequired(c) ? top.find((o) => !avoid(o) && !/refer|employee|recruit|agency|alumni|event|fair|campus|universit|college|school|contact|previous|internal/i.test(o)) : undefined;
+    if (plain && (await multiselectPick(c, plain, { min: 0.95, avoid }))) return true;
+  }
   return false;
 }
 
@@ -317,7 +401,7 @@ export async function myInformation(ctx: Ctx): Promise<void> {
     handled.add(c);
     if (!readValue(c) && ctx.profile.answers.source) {
       await pace(ctx);
-      const ok = (await multiselectPick(c, ctx.profile.answers.source)) || (await selectDropdown(c, ctx.profile.answers.source)) || (await sourceFallback(ctx, c));
+      const ok = (await multiselectPick(c, ctx.profile.answers.source, { avoid: (o) => foreignBoard(o, me.address.country) })) || (await selectDropdown(c, ctx.profile.answers.source)) || (await sourceFallback(ctx, c));
       if (!ok && isRequired(c)) ctx.flag(labelOf(c) || "How did you hear about us", `No option like "${ctx.profile.answers.source}"`);
     }
   }
@@ -325,11 +409,17 @@ export async function myInformation(ctx: Ctx): Promise<void> {
   if (prev) {
     const c = containerOf(prev);
     handled.add(c);
-    if (!readValue(c)) await selectRadio(c, ctx.profile.answers.previouslyWorkedHere ? "Yes" : "No");
+    if (!readValue(c)) await selectRadio(c, ctx.profile.answers.previouslyWorkedHere || workedHere(ctx.profile.work.map((w) => w.company), location.hostname) ? "Yes" : "No");
   }
 
   // Country first: it re-renders the address and phone fields.
   if (await fill(ctx, "country", me.address.country)) await waitStable(500, 8000);
+  // No name in any profile this engine can read: say so, rather than press on and
+  // meet "Given Name(s) is required" (CareSource, GSK, SailPoint, Genpact).
+  for (const [k, v, what] of [["firstName", me.firstName, "first name"], ["lastName", me.lastName, "last name"]]) {
+    const el = field(k);
+    if (el && !v && !readValue(containerOf(el))) ctx.flag(labelOf(containerOf(el)) || what, `Your profile has no ${what} — add it in the extension's Profile (side panel)`);
+  }
 
   await fill(ctx, "firstName", me.firstName);
   await fill(ctx, "lastName", me.lastName);
@@ -362,9 +452,6 @@ export async function myInformation(ctx: Ctx): Promise<void> {
   const email = field("email");
   if (email && !readValue(containerOf(email))) await fill(ctx, "email", me.email);
 }
-
-/* ---------------- My Experience ---------------- */
-
 /** Items in order, without later ones whose key was already seen. */
 export function uniqueBy<T>(items: T[], key: (t: T) => string): T[] {
   const seen = new Set<string>();
@@ -377,9 +464,9 @@ export function uniqueBy<T>(items: T[], key: (t: T) => string): T[] {
 }
 
 async function fillWork(ctx: Ctx, block: HTMLElement, w: WorkEntry) {
-  await fill(ctx, "jobTitleF", w.title, block);
-  await fill(ctx, "companyF", w.company, block);
-  await fill(ctx, "locationF", w.location, block);
+  await fill(ctx, "jobTitleF", w.title, block, true);
+  await fill(ctx, "companyF", w.company, block, true);
+  await fill(ctx, "locationF", w.location, block, true);
   const cur = field("currentlyF", block);
   if (cur) {
     handled.add(containerOf(cur));
@@ -389,7 +476,7 @@ async function fillWork(ctx: Ctx, block: HTMLElement, w: WorkEntry) {
   const start = dateContainer(block, "start");
   if (start && w.start) {
     handled.add(start);
-    if (!(await setDate(start, w.start))) ctx.flag(`${w.company} start date`, "Date didn't stick");
+    if (!sameDate(dateValue(start), w.start) && !await setDate(start, w.start)) ctx.flag(`${w.company} start date`, "Date didn't stick");
   }
   // [ua] An end date before the start date (a CV typo) makes Workday stop with
   // "Must end after start date" on every save; leave the end date out instead.
@@ -399,7 +486,14 @@ async function fillWork(ctx: Ctx, block: HTMLElement, w: WorkEntry) {
     const end = dateContainer(block, "end");
     if (end) {
       handled.add(end);
-      if (!(await setDate(end, w.end))) ctx.flag(`${w.company} end date`, "Date didn't stick");
+      if (!sameDate(dateValue(end), w.end) && !await setDate(end, w.end)) ctx.flag(`${w.company} end date`, "Date didn't stick");
+    }
+  } else if (w.current && !cur) {
+    // A current role where the site has no "currently work here" box: To is this month.
+    const end = dateContainer(block, "end");
+    if (end && !readValue(end)) {
+      handled.add(end);
+      if (!await setDate(end, thisMonth())) ctx.flag(`${w.company} end date`, "Date didn't stick");
     }
   }
   const bullets = ctx.docs?.tailored?.roles[w.id] ?? w.bullets;
@@ -439,6 +533,54 @@ export function pickDegreeOption(options: string[], wanted: string): string | nu
   }
   return best;
 }
+/* v17.66 — Workday's "School or University" search box. Your school, found
+   by its full name or by its distinctive words ("Derby" for "University of
+   Derby") but only ever picked when the result matches the WHOLE name (≥0.8):
+   "University of Dundee" is not "University of Derby". Not in the tenant's
+   list → its own "Other" / "Not Listed" entry, which is what these forms ask
+   for. Never the first result, never a school you did not attend. */
+var SCHOOL_FILLER_RX = /^(the|of|and|for|at|in|de|del|la|le|university|universit[yéaà]|universidad|universidade|universität|college|school|institute|institut|instituto|of technology|polytechnic|academy|campus)$/i;
+var OTHER_SCHOOL_RX = /^\s*(other|others|not listed|school not listed|institution not listed|university not listed|none of the above|andere|sonstige|autre|otro|outro|altro|overig|inne)\b|\bnot (on the |in the )?list(ed)?\b/i;
+function schoolSearchTerms(name) {
+  const n = String(name || "").replace(/\(.*?\)/g, " ").replace(/\s+/g, " ").trim();
+  if (!n) return [];
+  const words = n.split(/[\s,\-–]+/).filter((w) => w.length >= 3 && !SCHOOL_FILLER_RX.test(w));
+  const out = [n];
+  if (words.length) out.push(words.join(" "));
+  if (words.length > 1) out.push(words.sort((a, b) => b.length - a.length)[0]);
+  return [...new Set(out)];
+}
+export async function pickSchool(target: HTMLElement, name: string): Promise<boolean> {
+  if (multiselectSelected(target).length) return true;
+  if (name && await multiselectPick(target, name, { min: 0.8, strict: true, terms: schoolSearchTerms(name) })) return true;
+  for (const term of ["Other", "Not Listed"]) if (await multiselectPick(target, term, { match: (t) => OTHER_SCHOOL_RX.test(t), terms: [term] })) return true;
+  return false;
+}
+/**
+ * [ua] v17.95 (Salesforce): a list of short codes (BA, BS, MA, MS, MBA, PhD) takes the
+ * exact code for your degree. Fuzzy matching put "MSc" on "BSc"-like neighbours and
+ * "Master of Business Administration" on MA. No code fits an MEng: null.
+ */
+export function pickDegreeCode(options: string[], wanted: string): string | null {
+  const codeOf = (o: string) => o.replace(/[.\s]/g, "").toUpperCase();
+  const codes = options.filter((o) => /^(B|M)(A|S|SC|BA|ENG|FA|ED)$|^PHD$|^JD$|^MD$|^AA$|^AS$/.test(codeOf(o)));
+  if (codes.length < 3) return null;
+  const w = String(wanted || "");
+  let want: string[] = [];
+  if (/\bph\.?\s?d\b|\bd\.?\s?phil\b|doctor of philosophy|^\s*doctorate/i.test(w)) want = ["PHD"];
+  else if (/\bm\.?b\.?a\b|master'?s? (of|in) business administration/i.test(w)) want = ["MBA"];
+  else if (/\bb\.?b\.?a\b/i.test(w)) want = ["BBA", "BA"];
+  else {
+    const lvl = degreeLevel(w);
+    const L = lvl === "master" ? "M" : lvl === "bachelor" ? "B" : "";
+    if (!L) return null;
+    if (/engineering\b.*\b(of|in)\b|\bof engineering\b|\b[bm]\.?\s?eng\b/i.test(w)) want = [L + "ENG"];
+    else if (/\b(of|in) arts\b|\b[bm]\.?\s?a\b/i.test(w)) want = [L + "A"];
+    else if (/science|\b[bm]\.?\s?sc?\b|^\s*(master|bachelor)'?s?(\s+degree)?\s*$/i.test(w)) want = [L + "S", L + "SC"];
+  }
+  for (const x of want) { const hit = options.find((o) => codeOf(o) === x); if (hit) return hit; }
+  return null;
+}
 
 async function fillEducation(ctx: Ctx, block: HTMLElement, e: EducationEntry) {
   const school = field("schoolF", block);
@@ -446,16 +588,14 @@ async function fillEducation(ctx: Ctx, block: HTMLElement, e: EducationEntry) {
     const c = containerOf(school);
     handled.add(c);
     await pace(ctx);
-    let ok = await writeValue(c, e.school);
-    if (!ok && kindOf(c) === "multiselect") {
-      for (const other of ["Other", "Andere", "Sonstige", "Autre", "Otro", "Outro", "Altro", "Overig", "Inne"]) if ((ok = await multiselectPick(c, other, { min: 0.8 }))) break;
-    }
+    const ok = kindOf(c) === "multiselect" ? await pickSchool(c, e.school) : await writeValue(c, e.school);
     if (!ok) ctx.flag(`School: ${e.school}`, "Not in the tenant's school list");
   }
   let degree = e.degree;
   const degEl = field("degreeF", block);
   if (degEl && degree && kindOf(containerOf(degEl)) === "dropdown") {
-    const pick = pickDegreeOption(await optionsOf(containerOf(degEl)).catch(() => [] as string[]), degree);
+    const listed = await optionsOf(containerOf(degEl)).catch(() => [] as string[]);
+    const pick = pickDegreeCode(listed, degree) ?? pickDegreeOption(listed, degree);
     if (pick) degree = pick;
   }
   await fill(ctx, "degreeF", degree, block);
@@ -480,8 +620,17 @@ async function fillEducation(ctx: Ctx, block: HTMLElement, e: EducationEntry) {
   }
 }
 
+/** [ua] v17.95 — the whole name anywhere on the page: some tenants draw the uploaded list without
+ *  Workday's usual ids, and the cover letter went up a second time on every pass. */
+function fileListed(name: string): boolean {
+  const n = name.toLowerCase();
+  return uploadedFileNames().some((x) => x.toLowerCase().includes(n) || n.includes(x.toLowerCase().trim() || "\0")) || text(document.body).toLowerCase().includes(n);
+}
+
 async function uploadDocuments(ctx: Ctx) {
-  const inputs = qa<HTMLInputElement>(sel("fileInput") + ', input[type="file"]');
+  // Never the extension's own "add a resume" box (#ua-resume-file in its panel):
+  // picking it cost 20s per job and added the CV to your resume list again.
+  const inputs = [...new Set(qa(sel("fileInput") + ', input[type="file"]').map(fileInputFor))].filter((i) => i && !i.closest('[id^="ua-"], .ua-panel, plasmo-csui'));
   if (!inputs.length) return;
   const cv = pickCv(ctx);
   const cl = pickCoverLetter(ctx);
@@ -501,24 +650,62 @@ async function uploadDocuments(ctx: Ctx) {
         await sleep(300);
       }
       ctx.log(`Uploading CV: ${cv.name}`);
-      if (!(await uploadFile(cvInput, cv))) ctx.flag("Resume/CV", "Upload didn't confirm");
-      await waitStable(400, 10000);
+      // [ua] v17.91 (21 Dec 2026, Max: "it shouldn't ask me, just resume
+      // always"): a slow upload no longer pauses the run. One more look,
+      // one more try only when no file shows at all, then on: Workday's own
+      // check on Next says whether the CV is really missing.
+      let up = await uploadFile(cvInput, cv);
+      if (!up) {
+        ctx.log("CV upload not confirmed yet, looking again", "warn");
+        await sleep(1500);
+        up = uploadedFileNames(root).length > 0 || uploadedFileNames().length > 0 || await uploadFile(cvInput, cv);
+      }
+      if (!up) ctx.log("CV upload still not shown, going on: Workday's check on Next decides", "warn");
+      await waitStable(400, 1e4);
     }
     handled.add(containerOf(cvInput));
   } else if (!cv && cvInput && !uploadedFileNames().length) {
-    ctx.flag("Resume/CV", "No CV available — attach one in the side panel or set a master CV");
+    ctx.log("No CV to upload here (side panel / master CV empty), going on: Workday's check on Next decides", "warn");
   }
-
   if (cl) {
     const target = clInput ?? (cvInput?.multiple ? cvInput : null);
-    if (target && !uploadedFileNames().some((n) => n.includes(cl.name.slice(0, 12)))) {
+    if (target && !fileListed(cl.name)) {
       ctx.log(`Uploading cover letter: ${cl.name}`);
       await uploadFile(target, cl);
-      await waitStable(400, 10000);
+      await waitStable(400, 1e4);
     }
   }
 }
-
+/* [ua] Does this Work Experience entry show the profile job w? Title,
+   company and from / to are compared (Workday's CV parser pre-fills entries,
+   e.g. a second copy of the current job with another job's end date, and
+   Workday then refuses the page with "Must end after start date"). */
+function workMatches(block, w) {
+  const val = (k) => {
+    const el = field(k, block);
+    return el ? readValue(containerOf(el)) : null;
+  };
+  for (const [k, want] of [["jobTitleF", w.title], ["companyF", w.company]]) {
+    const v = val(k);
+    if (want && v !== null && !same(v, want)) return false;
+  }
+  const start = dateContainer(block, "start");
+  if (start && w.start && !sameDate(dateValue(start), w.start)) return false;
+  const endBeforeStart = !!(w.start && w.end && w.end < w.start);
+  const end = dateContainer(block, "end");
+  if (end && !w.current && w.end && !endBeforeStart && isVisible(end) && !sameDate(dateValue(end), w.end)) return false;
+  return true;
+}
+function same(a, b) {
+  const n = (s) => String(s ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+  return n(a) === n(b);
+}
+// "2022-8" / "2022-08" / "2022-08-01" all match "2022-08".
+function sameDate(shown, want) {
+  const p = (s) => String(s ?? "").split("-").filter(Boolean).slice(0, 2).map((x) => String(Number(x)));
+  const a = p(shown), b = p(want);
+  return !!a.length && a.length >= b.length && b.every((x, i) => a[i] === x);
+}
 /** [ua] Workday sometimes re-renders an entry blank after the next one is added:
  *  check each one's anchor field and fill any that came back empty (twice at most). */
 async function verifyBlocks<T>(ctx: Ctx, sectionEl: HTMLElement, anchor: AidKey, items: T[], fillFn: (ctx: Ctx, b: HTMLElement, item: T) => Promise<void>): Promise<void> {
@@ -528,20 +715,32 @@ async function verifyBlocks<T>(ctx: Ctx, sectionEl: HTMLElement, anchor: AidKey,
     let fixed = 0;
     for (let i = 0; i < Math.min(bs.length, items.length); i++) {
       const a = field(anchor, bs[i]);
-      if (a && readValue(containerOf(a))) continue;
+      if (a && readValue(containerOf(a)) && (anchor !== "jobTitleF" || workMatches(bs[i], items[i]))) continue;
       await fillFn(ctx, bs[i], items[i]);
       fixed++;
     }
     if (!fixed) return;
-    ctx.log(`Re-filled ${fixed} ${anchor === "jobTitleF" ? "work" : "education"} entr(ies) that came back empty`, "warn");
+    ctx.log(`Re-filled ${fixed} ${anchor === "jobTitleF" ? "work" : "education"} entr(ies) that came back empty or different from your profile`, "warn");
   }
+}
+/** "Add up to 10 hard and/or soft skills" → 10; 0 when no limit is stated. */
+/** [ua] v17.95 — "Have you previously worked for us?" names nobody: the tenant in the address does. */
+export function workedHere(companies: string[], host: string): boolean {
+  const words = (x: string) => ` ${x.toLowerCase().replace(/[^a-z0-9&]+/g, " ").trim()} `;
+  const t = words(/^([a-z0-9-]+)\.(?:wd\d+\.)?myworkday/i.exec(host)?.[1] ?? "");
+  return t.trim().length > 1 && companies.some((c) => c && words(c).trim().length > 1 && (words(c).includes(t) || t.includes(words(c))));
+}
+
+export function skillLimit(t: string): number {
+  const m = /\b(?:up to|maximum(?: of)?|max\.?|no more than|at most)\s+(\d{1,2})\b[^.]{0,40}\bskills?\b/i.exec(String(t || ""));
+  return m ? Number(m[1]) : 0;
 }
 
 export async function myExperience(ctx: Ctx): Promise<void> {
   await hooks.beforeExperience?.(); // [oh]
   const p = ctx.profile;
 
-  const work = section("workSection", /work experience|employment history|berufserfahrung|expérience professionnelle|experiencia (laboral|profesional)|experiência profissional|esperienza (lavorativa|professionale)|werkervaring|doświadczenie zawodowe|職歴|工作经历/iu);
+  const work = section("workSection", /work experience|(work|job|career|employment) history|professional experience|berufserfahrung|expérience professionnelle|experiencia (laboral|profesional)|experiência profissional|esperienza (lavorativa|professionale)|werkervaring|doświadczenie zawodowe|職歴|工作经历/iu);
   if (work && p.work.length) {
     const bs = await ensureBlockCount(ctx, work, "jobTitleF", p.work.length);
     for (let i = 0; i < Math.min(bs.length, p.work.length); i++) await fillWork(ctx, bs[i], p.work[i]);
@@ -579,6 +778,8 @@ export async function myExperience(ctx: Ctx): Promise<void> {
   const langs = section("langSection", /^(languages?|sprachen?|langues?|idiomas?|lingue|talen|języki|語学|语言)/iu);
   // [ua] Each language once: the same language twice (from the profile and the
   // CV) made Workday stop with "Duplicate language entries are not allowed".
+  // [ua] Each language once: the same language twice (from the profile and the
+  // CV) made Workday stop with "Duplicate language entries are not allowed".
   const langList = uniqueBy(p.languages.filter((l) => l && l.language), (l) => l.language.trim().toLowerCase());
   if (langs && langList.length && q(sel("langF"), langs)) {
     const bs = await ensureBlockCount(ctx, langs, "langF", langList.length);
@@ -602,7 +803,8 @@ export async function myExperience(ctx: Ctx): Promise<void> {
     handled.add(c);
     // [ua] Hard stop at 10, counting skills already in the box, and each skill tried
     // once per page: re-running the list on every pass added skills without end.
-    const max = Math.min(10, ctx.settings.maxSkills || 10);
+    // [ua] v17.95 — "Add up to 5 hard and/or soft skills": the page's own limit, when lower.
+    const max = Math.min(10, ctx.settings.maxSkills || 10, skillLimit(text(c.closest('[role="group"], section, fieldset') ?? c)) || 10);
     const list = (ctx.docs?.tailored?.skills ?? p.skills).slice(0, max);
     let added = 0;
     for (const s of list) {
@@ -618,6 +820,8 @@ export async function myExperience(ctx: Ctx): Promise<void> {
   }
 
   await uploadDocuments(ctx);
+  // [ua] Each address once ("You can't add duplicate website URLs" when the
+  // website and GitHub, or LinkedIn and website, are the same link).
 
   // [ua] No LinkedIn box on this tenant: LinkedIn goes in Websites, first (Workday guide §3).
   // [ua] Each address once ("You can't add duplicate website URLs" when the

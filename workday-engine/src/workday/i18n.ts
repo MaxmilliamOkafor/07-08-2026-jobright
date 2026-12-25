@@ -68,6 +68,9 @@ export const SUBMITTED_RX = rx([
   "aplikacja (została )?(wysłana|przesłana)", "dziękujemy za (twoją )?aplikację",
   "応募が完了", "ご応募ありがとう", "申请已提交", "感谢您的申请",
 ]);
+export const JOB_GONE_RX = /(?:the\s+)?page\s+you(?:\s+are|['’]re)\s+looking\s+for\s+(?:doesn['’]t|does\s+not|no\s+longer)\s+exists?|die\s+seite,?\s+die\s+sie\s+suchen,?\s+(?:ist\s+nicht\s+(?:mehr\s+)?vorhanden|existiert\s+nicht)|la\s+page\s+que\s+vous\s+(?:recherchez|cherchez)\s+n['’]existe\s+pas|la\s+p[áa]gina\s+que\s+(?:busca|buscas|est[áa]\s+buscando)\s+no\s+existe|de\s+pagina\s+die\s+u\s+zoekt,?\s+bestaat\s+niet|la\s+pagina\s+che\s+stai\s+cercando\s+non\s+esiste|a\s+p[áa]gina\s+que\s+(?:voc[êe]\s+)?(?:procura|est[áa]\s+procurando)\s+n[ãa]o\s+existe/i;
+/** The "Apply Manually" choice, by its words. */
+export const APPLY_MANUALLY_RX = /^(apply manually|manuell bewerben|postuler manuellement|(postularse|aplicar|solicitar) manualmente|candidatar-se manualmente|candidatura manuale|handmatig solliciteren)$/i;
 
 /** [ua] Workday refuses a second application to the same job (NVIDIA, Workday guide §6). */
 export const ALREADY_APPLIED_RX = rx([
@@ -171,15 +174,48 @@ export const COUNTRY_ALIASES: Record<string, string[]> = {
 /* ---------------- EEO decline ---------------- */
 
 export const DECLINE_RX = rx([
-  "decline", "not wish", "prefer not", "don'?t wish", "do not want", "choose not", "not to (answer|disclose|self.?identify)", "rather not",
-  "keine angabe", "möchte (ich )?(keine angabe|nicht)", "nicht angeben", "ohne angabe",
-  "ne (souhaite|veux|désire) pas", "préfère ne pas", "ne pas (répondre|divulguer)",
-  "prefiero no", "no deseo", "no quiero", "no (responder|contestar)",
-  "prefiro não", "não desejo", "não quero", "não (responder|informar)",
-  "preferisco non", "non desidero", "non voglio", "non rispondere",
-  "wil (ik )?(niet|liever niet)", "zeg ik liever niet", "niet (beantwoorden|opgeven)",
-  "wolę nie", "nie chcę", "odmawiam",
-  "回答しない", "回答を控え", "不愿", "不想回答",
+  "decline",
+  "not wish",
+  "prefer not",
+  "don'?t wish",
+  // Workday writes "don’t" with a curly apostrophe (Huntington's Gender / Ethnicity / Veteran).
+  "don[’']?t (wish|want|care)",
+  "not (declared|disclosed|specified|to say)",
+  "undisclosed",
+  "wish not",
+  "do not want",
+  "choose not",
+  "not to (answer|disclose|self.?identify)",
+  "rather not",
+  "keine angabe",
+  "möchte (ich )?(keine angabe|nicht)",
+  "nicht angeben",
+  "ohne angabe",
+  "ne (souhaite|veux|désire) pas",
+  "préfère ne pas",
+  "ne pas (répondre|divulguer)",
+  "prefiero no",
+  "no deseo",
+  "no quiero",
+  "no (responder|contestar)",
+  "prefiro não",
+  "não desejo",
+  "não quero",
+  "não (responder|informar)",
+  "preferisco non",
+  "non desidero",
+  "non voglio",
+  "non rispondere",
+  "wil (ik )?(niet|liever niet)",
+  "zeg ik liever niet",
+  "niet (beantwoorden|opgeven)",
+  "wolę nie",
+  "nie chcę",
+  "odmawiam",
+  "回答しない",
+  "回答を控え",
+  "不愿",
+  "不想回答"
 ]);
 
 /* ---------------- question labels (answer rules) ---------------- */

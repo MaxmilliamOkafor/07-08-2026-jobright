@@ -31,6 +31,8 @@ export interface EngineHooks {
   prefetch?: (questions: OpenQuestion[]) => Promise<void>;
   /** The host's answer to one question (the user's own saved answers / answer service), or null. */
   answer?: (label: string, kind: ControlKind, options: string[]) => Promise<string | null>;
+  /** [ua] v17.72 — a yes/no question with one safe answer (sponsorship, right to work…): "Yes" / "No", or null. */
+  knockout?: (label: string) => string | null | Promise<string | null>;
   /** The run ended: submitted, stopped on Review, paused for the user, failed, or stopped. */
   onFinish?: (run: RunState, outcome: Outcome) => void;
   /** Every page the run reaches. */

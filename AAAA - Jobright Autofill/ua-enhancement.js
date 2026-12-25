@@ -1834,6 +1834,7 @@
     const l = (label || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
     // v17.67 — a yes/no question that mentions a place is not asking for the place.
     const yn = isYesNoLocationQuestion(label);
+    { const past = pastJobAnswer(label); if (past !== null) return past; }   // v17.95
     // v17.94 — "How did you first hear about this ROLE?" was answered with your job title.
     if (/\b(how|where) did you (first |originally )?(hear|find out|learn|come across)\b/.test(l)) return p.how_heard || p.howHeard || DEFAULTS.howHeard;
     /* v17.94 — "Your proficiency in French (speaking, reading, writing)" got your
@@ -2803,6 +2804,7 @@
   const RESIDE_IN_RE = /\b(reside|residing|resident|live|living|based|located|domiciled)\b[^?]{0,30}\b(in|within)\b/;
   const RESIDE_YES_PLACE_RE = /\b(united states|usa|u\.?s\.?a?\.?|us|america|canada|united kingdom|uk|u\.k\.|great britain|britain|england|scotland|wales|northern ireland|europe|european union|eu|eea|austria|belgium|bulgaria|croatia|cyprus|czechia|czech republic|denmark|estonia|finland|france|germany|greece|hungary|ireland|italy|latvia|lithuania|luxembourg|malta|netherlands|holland|poland|portugal|romania|slovakia|slovenia|spain|sweden|norway|iceland|liechtenstein|switzerland|albania|andorra|armenia|azerbaijan|belarus|bosnia( and herzegovina)?|georgia|kosovo|moldova|monaco|montenegro|north macedonia|macedonia|san marino|serbia|turkey|türkiye|ukraine|vatican)\b/;
   function packKnockoutNo(q) {
+    { const lv = liveWorkdayYesNo(q); if (lv) return lv; }
     if (EMBARGO_RE.test(q) && /\b(citizen|national|resident|residency|reside|live|lived|living|located|ordinarily)\b/.test(q)) return 'no';
     // v17.71 — "Do you currently reside / live / are you based in X?": Yes for
     // every European country (and "the EU"), the UK, the US and Canada.
@@ -2857,6 +2859,7 @@
     }
     const firm = q.match(/\b(?:currently|previously|ever)?\s*(?:been\s+)?employed (?:by|at|with)\s*,?\s*(?:or (?:have you )?(?:been|were you) (?:previously )?employed (?:by|at|with)\s*,?\s*)?([a-z0-9&.' -]{2,40}?)\s*\??$/);
     if (firm && !/\b(this|our|the) (company|organi[sz]ation|firm)\b|\b(any|a|an)\b/.test(firm[1])) {
+      if (/\b(ever|previously|have you|formerly|in the past)\b/.test(q)) return workedAt(firm[1]) ? 'yes' : 'no';   // v17.95: past employers too
       const cur = String((_policyProfile && (_policyProfile.current_company || _policyProfile.company)) || '').toLowerCase().trim();
       return cur && firm[1].includes(cur) ? 'yes' : 'no';
     }
@@ -2865,11 +2868,7 @@
        Yes only when that company is in your work history, else No. */
     const ever = q.match(/\b(?:do you (?:now |currently )?work|are you (?:now |currently )?working|have you (?:ever |previously )?(?:worked|been employed)|did you (?:ever )?work)\b[^?]{0,30}?\b(?:at|for|with|by)\b(?: or (?:for|at|with|by))?\s+([a-z0-9&.' -]{2,40}?)(?:\s+or\s+(?:any|one|an?)\b|\s+(?:before|previously|in the past)\b|\s*[,(?]|$)/);
     if (ever && !/^(this|our|the|any|a|an|us|another)\b/.test(ever[1].trim())) {
-      const firm2 = ever[1].trim();
-      const pp = _policyProfile || {};
-      const mine = [pp.current_company, pp.company].concat((pp.work_experience || pp.work_experiences || []).map((w) => w && w.company))
-        .map((c) => String(c || '').toLowerCase().trim()).filter((c) => c.length >= 3);
-      return mine.some((c) => firm2.includes(c) || c.includes(firm2)) ? 'yes' : 'no';
+      return workedAt(ever[1]) ? 'yes' : 'no';
     }
     return null;
   }
@@ -3116,6 +3115,105 @@
     if (!c || (!/^(us-person|citizen|clearance)/.test(c.topic) && workAuthorisationAnswer(q))) return null;
     return profileClaimAnswer(q, _policyProfile);
   }
+  /* v17.95 — from Job Genie's live Workday runs (Fidelity, Analog Devices, Citi, Dec 2026). */
+  // Employers in your work history, matched as whole words ("Citi" is not "Citizens Bank").
+  function workedAt(name) {
+    const pp = _policyProfile || {};
+    const words = (x) => ' ' + String(x || '').toLowerCase().replace(/[^a-z0-9&]+/g, ' ').trim() + ' ';
+    const n = words(name).replace(/^ the /, ' ');
+    if (n.trim().length < 2) return false;
+    return [pp.current_company, pp.company].concat([].concat(pp.work_experience || [], pp.work_experiences || []).map((w) => w && w.company))
+      .map(words).some((c) => c.trim().length >= 2 && (n.includes(c) || c.includes(n)));
+  }
+  // "Have you previously worked for us?" names nobody: the Workday address does (citi.wd5.myworkdayjobs.com).
+  function workedAtThisSite() {
+    const t = (/^([a-z0-9-]+)\.(?:wd\d+\.)?myworkday/i.exec(location.hostname) || [])[1];
+    return !!t && workedAt(t.replace(/-/g, ' '));
+  }
+  // Yes / no questions about your age: "less than 65 years old", "under 18", "65 or older".
+  function ageAnswer(q) {
+    const m = /(?:^|[.?!:]\s*)[^a-z]*(?:are you|is your age)\s+(?:currently\s+)?(under|below|less than|younger than|over|above|more than|older than|at least)?\s*(?:the age of\s+|age\s+)?(\d{2})\b(?:\s*years?(?:\s+(?:old|of age))?)?\s*(or older|or over|or above|or more|and over|or younger|or under)?/.exec(q);
+    if (!m || !(m[1] || m[3]) || (!m[3] && !/\b(age|old)\b/.test(m[0]) && !/^\s*([?*.,;)]|$)/.test(q.slice(m.index + m[0].length)))) return '';
+    const n = parseInt(m[2], 10), below = m[3] ? /younger|under/.test(m[3]) : /under|below|less|younger/.test(m[1]);
+    const born = /\b(19|20)\d{2}\b/.exec(String((_policyProfile && (_policyProfile.date_of_birth || _policyProfile.dob || _policyProfile.birth_date)) || ''));
+    if (n <= 21) return below ? 'no' : 'yes';
+    if (born) { const age = new Date().getFullYear() - parseInt(born[0], 10); if (age !== n) return (age < n) === below ? 'yes' : 'no'; }
+    return n >= 60 ? (below ? 'yes' : 'no') : '';
+  }
+  function liveWorkdayYesNo(q) {
+    const age = ageAnswer(q);
+    if (age) return age;
+    // "US Citizen, Permanent resident … (Green Card), or Protected person under 8 USC 1324b(a)(3)"
+    if (/\b1324b\b|\bprotected (person|individual)s?\b/.test(q) && /\b(citizen|permanent resident|green card)\b/.test(q)) {
+      const pp = _policyProfile || {};
+      return claimNations(pp).includes('united states') || /green card|united states|\bu\.?s\.?a?\b/i.test(claimText([pp.permanent_residency, pp.permanent_resident])) ? 'yes' : 'no';
+    }
+    // "Do you have any commitments to another organization that might affect your employment…?"
+    if (/\b(do you|are you|have you)\b[^?]{0,60}\b(commitments?|obligations?|agreements?|contracts?|covenants?|restrictions?)\b[^?]{0,90}\b(affect|restrict|limit|interfere|conflict|prevent|impair|impact)\w*\b[^?]{0,60}\b(employment|ability|abilities|work|working|join\w*|dut(y|ies)|role|position)\b/.test(q) &&
+        !/\b(willing|able|agree to|understand|acknowledge|confirm|experience|without|no|not)\b/.test(q)) {
+      const pp = _policyProfile || {};
+      return String(pp.conflict_of_interest || pp.outside_activities || pp.non_compete || '').trim() ? 'yes' : 'no';
+    }
+    // "Have you ever accepted an offer to work at Fidelity in any capacity?" = did you work there.
+    const offer = /\b(?:ever|previously) accepted an? (?:job |employment )?offer\b[^?]{0,40}?\b(?:at|with|from|by)\s+([a-z0-9&.' -]{2,40}?)(?=\s+(?:in|as|for|before|or|and|on)\b|\s*[?(,*]|\s*$)/.exec(q);
+    if (offer) return workedAt(offer[1]) ? 'yes' : 'no';
+    // "…are you a referral of a current Senior Commercial Person?"
+    if (/\bare you (an? )?(referral|referred candidate)\b/.test(q)) {
+      const pp = _policyProfile || {};
+      return String(pp.referrer || pp.referral || pp.referred_by || '').trim() ? 'yes' : 'no';
+    }
+    return '';
+  }
+  // The place of the job on screen: Workday writes it in the address, /job/Dublin-Ireland/Title_R1.
+  function workdayJobPlace() {
+    try {
+      const m = /\/job\/([^/]+)\/[^/]+/.exec(location.pathname);
+      return m && /myworkday/i.test(location.hostname) ? decodeURIComponent(m[1]).replace(/[-_]+/g, ' ').toLowerCase() : '';
+    } catch (_) { return ''; }
+  }
+  /* A question about a job you HAD here ("What was your work location / work
+     email / employee ID?") is not asking where you live now or how to reach you.
+     null: not such a question. '': nothing in your profile answers it. */
+  function pastJobAnswer(label) {
+    const l = String(label || '').toLowerCase().replace(/\s+/g, ' ');
+    if (/\be-?mail\b/.test(l) && /\bwas your\b|\b(previous|former|past)\b[^?]{0,30}e-?mail|\b(manager|supervisor|referr\w*|reference|recruiter)\b[^?]{0,20}\be-?mail/.test(l)) return '';
+    if (/\b(was|were) your\b[^?]{0,30}\b(employee|staff|worker|personnel|associate) (id|number|no)\b/.test(l)) return '';
+    if (/\b(was|were) your\b[^?]{0,30}\b(location|office|work ?site)\b/.test(l)) {
+      const pp = _policyProfile || {};
+      let firm = '';
+      try { firm = location.hostname.split('.')[0].toLowerCase().replace(/[^a-z0-9]/g, ''); } catch (_) {}
+      const hit = [].concat(pp.work_experience || [], pp.work_experiences || []).find((w) => {
+        const c = String((w && w.company) || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        return c.length >= 3 && firm.length >= 3 && (c === firm || c.startsWith(firm) || firm.startsWith(c));
+      });
+      return hit ? String(hit.location || '').trim() : '';
+    }
+    return null;
+  }
+  /* Lists that are neither Yes/No nor your profile word for word: which passport
+     or permit you hold, and which of the employer's offices you apply to. */
+  function liveChoice(label, options) {
+    const texts = (options || []).map((o) => String(o || '')), l = String(label || '').toLowerCase(), pp = _policyProfile || {};
+    if (texts.length < 2) return '';
+    if (/\b(immigration|residen\w+|work) (permission|status|permit)\b|\bpermission to (work|reside|remain)\b|\bright to work\b/.test(l) && texts.some((t) => /passport|\bstamp \d/i.test(t))) {
+      const mine = claimNations(pp);
+      const eu = mine.some((c) => LOC_EU.includes(c)) || (!mine.length && /\b(eu|eea|irish)\b/i.test(claimText([pp.visa_status, pp.work_authorization, pp.immigration_status])));
+      const uk = mine.includes('united kingdom');
+      const hit = texts.find((t) => /passport|\bcitizens?\b|\bnationals?\b/i.test(t) && !/\bnon[- ]|\bnot\b|famil|spouse|dependan|dependen/i.test(t) && ((eu && /\b(irish|eu|eea|european)\b/i.test(t)) || (uk && /\b(uk|british)\b/i.test(t))));
+      return hit || '';
+    }
+    if (/\b(which|select|choose|preferred|confirm)\b[^?]*\b(office|site)\b|\b(office|site)\b[^?]*\b(applying|location listed|which|select)\b/.test(l)) {
+      const no = /\b(can ?not|can'?t|unable|not able|do not|don'?t|none|neither)\b/i;
+      const real = texts.filter((t) => !no.test(t));
+      const has = (t, w) => { const x = ' ' + String(w || '').toLowerCase().replace(/^county /, '').replace(/[^a-z0-9]+/g, ' ').trim() + ' '; return x.trim().length > 2 && (' ' + t.toLowerCase().replace(/[^a-z0-9]+/g, ' ') + ' ').includes(x); };
+      const place = workdayJobPlace();
+      const byJob = place ? real.filter((t) => place.split(' ').some((w) => w.length > 3 && real.filter((o) => has(o, w)).length === 1 && has(t, w))) : [];
+      if (byJob.length === 1) return byJob[0];
+      for (const w of [pp.city, pp.county, pp.state]) { const hit = real.filter((t) => has(t, w)); if (hit.length === 1) return hit[0]; }
+    }
+    return '';
+  }
+
   /* ── v17.93 claims end ── */
 
   // Smart Yes/No determination based on question context
@@ -3264,6 +3362,7 @@
     const T = (o) => o.text.trim().toLowerCase();
     const region = regionOption(opts, lbl, p);
     if (region) return region;
+    { const lc = liveChoice(q, opts.map((o) => o.text)); if (lc) return opts.find((o) => o.text === lc); }
     const yes = opts.find((o) => /^(yes|y|true|oui|ja|s[ií])\b/.test(T(o)));
     const no = opts.find((o) => /^(no|n|false|non|nein)\b/.test(T(o)));
     if (yes && no && opts.length <= 4) {
@@ -9158,6 +9257,11 @@
       }
       // Your fixed knockout answers come first (years → 7, AWS certification → Yes).
       if (!isManualAnswer(label, null)) {
+        // v17.95 — a job you had here, a permit list, the employer's offices.
+        const past = Array.isArray(options) && options.length ? null : pastJobAnswer(label);
+        if (past !== null) return past || null;
+        const lc = liveChoice(label, options);
+        if (lc) return lc;
         const pol = knockoutPolicy(label, _policyProfile);
         if (pol) return pol === 'yes' ? 'Yes' : pol === 'no' ? 'No' : pol;
         // Export control, contract-signer relatives, US government, "employed by PwC" (Mastercard / Salesforce Workday).
@@ -9855,7 +9959,12 @@
 
     // Always choose "Apply Manually" on Workday's "Start Your Application" modal —
     // never "Autofill with Resume" or "Use My Last Application" — then fill ourselves.
-    await waitForApplyTarget(8000);
+    /* v17.95 — over at once when the application steps are already on screen (signed in
+       before), and counted as work. Both waits ran out in full on a step whose fields
+       were not drawn yet, and the 15s stall watchdog dropped the job before the engine began. */
+    const applyTarget = (ms) => withBusy('opening the application', () =>
+      waitUntil(() => workdayApplicationReady() || workdayOnAccountWall() || hasApplicationForm() || !!findApplyManually(), ms, 250));
+    await applyTarget(8000);
     await clickApplyManually();
     await sleep(scaled(1500, 750));
 
@@ -9864,7 +9973,7 @@
     // submits; signs in instead if this tenant already has an account). Manual use is
     // untouched (this only runs inside the automation flow), so Jobright's own native
     // Sign-up flow still works when you're not running the bulk queue.
-    await waitForApplyTarget(6000);
+    await applyTarget(6000);
     await fillWorkdayCreateAccount(true);
     await sleep(scaled(1500, 750));
 
@@ -11197,6 +11306,7 @@
     if (!texts.length) return '';
     const yn = texts.map(wdNorm);
     const binary = texts.length <= 3 && yn.includes('yes') && yn.includes('no');
+    if (!binary) { const lc = liveChoice(label, texts); if (lc) return lc; }
     if (WD_Q.eeo.test(label)) {
       const want = /gender|geschlecht|genre|sexe|género|gênero|genere|geslacht|płeć/i.test(label) ? p.gender
         : /hispanic|latino/i.test(label) ? p.hispanic
@@ -11304,7 +11414,7 @@
       if (ok) n++;
     }
     const prev = wdField(document, ['previousWorker', 'formField-candidateIsPreviousWorker']);
-    if (prev && !wdReadValue(prev) && await wdSelectRadio(prev, /^(yes|true)$/i.test(String(p.previously_worked || '')) ? 'Yes' : 'No')) n++;
+    if (prev && !wdReadValue(prev) && await wdSelectRadio(prev, /^(yes|true)$/i.test(String(p.previously_worked || '')) || workedAtThisSite() ? 'Yes' : 'No')) n++;
     const country = wdField(document, ['countryDropdown', 'formField-countryDropdown', 'formField-country']);
     if (country && !wdReadValue(country) && p.country) {
       if (await wdSelectDropdown(country, p.country)) { n++; await waitUntil(() => wdField(document, ['legalNameSection_firstName', 'formField-legalName--firstName']), 6000, 150); }
@@ -11336,7 +11446,7 @@
   }
   async function wdMyExperience(p) {
     let n = 0;
-    const work = wdSection(['workExperienceSection', 'workExperience', 'workSection'], /work experience|employment history|berufserfahrung|expérience professionnelle|experiencia (laboral|profesional)|experiência profissional|esperienza (lavorativa|professionale)|werkervaring|doświadczenie zawodowe/iu);
+    const work = wdSection(['workExperienceSection', 'workExperience', 'workSection'], /work experience|(work|job|career|employment) history|professional experience|berufserfahrung|expérience professionnelle|experiencia (laboral|profesional)|experiência profissional|esperienza (lavorativa|professionale)|werkervaring|doświadczenie zawodowe/iu);
     const roles = wdWorkEntries(p);
     if (work && roles.length) {
       const bs = await wdEnsureBlocks(work, ['jobTitle', 'formField-jobTitle'], roles.length);
@@ -11409,21 +11519,28 @@
        • the box is left alone for good once it holds 10. */
   const WD_SKILLS_MAX = 10;
   const _wdSkillsTried = new Set();
+  /* v17.95 — "Add up to 5 hard and/or soft skills": the page's own limit when it is lower than 10. */
+  function wdSkillLimit(box) {
+    const g = box && ((box.closest && box.closest('[role="group"],section,fieldset')) || box);
+    const m = /\b(?:up to|maximum(?: of)?|max\.?|no more than|at most)\s+(\d{1,2})\b[^.]{0,40}\bskills?\b/i.exec(String((g && g.textContent) || '').slice(0, 3000));
+    return m && +m[1] > 0 ? Math.min(+m[1], WD_SKILLS_MAX) : WD_SKILLS_MAX;
+  }
   async function wdAddSkills(p) {
     const skills = wdField(document, ['formField-skills', 'skills', 'skillsSection']);
     if (!skills || wdKind(skills) !== 'multiselect') return 0;
-    if (wdSelected(skills).length >= WD_SKILLS_MAX) return 0;
-    const list = (Array.isArray(p.skills) ? p.skills : String(p.skills || '').split(/[,;\n]/)).map((s) => String(s).trim()).filter(Boolean).slice(0, WD_SKILLS_MAX);
+    const max = wdSkillLimit(skills);
+    if (wdSelected(skills).length >= max) return 0;
+    const list = (Array.isArray(p.skills) ? p.skills : String(p.skills || '').split(/[,;\n]/)).map((s) => String(s).trim()).filter(Boolean).slice(0, max);
     let n = 0;
     for (const s of list) {
-      if (wdSelected(skills).length >= WD_SKILLS_MAX) break;
+      if (wdSelected(skills).length >= max) break;
       const key = location.pathname + '|' + s.toLowerCase();
       if (_wdSkillsTried.has(key)) continue;
       _wdSkillsTried.add(key);
       if (wdSelected(skills).some((x) => wdSimilarity(x, s) >= 0.85)) continue;
       if (await wdMultiselectPick(skills, s, { min: 0.75 })) n++;
     }
-    if (n) LOG(`Workday: ${n} skill(s) added (limit ${WD_SKILLS_MAX})`);
+    if (n) LOG(`Workday: ${n} skill(s) added (limit ${max})`);
     return n;
   }
   /* 10 IN THE BOX, WHOEVER ADDS THEM. The 40 skills on Wolters Kluwer were
@@ -13911,7 +14028,10 @@
   const WD_UNKNOWN_KEY = 'ua_wd_pw_unknown';      // { site: { at, cand } } no saved password works
   const WD_MAX_FAILS = 4;
   const WD_LOCKED_RE = /\blocked\b|too many (failed |unsuccessful )?(attempts|tries|sign.?in)|temporarily (disabled|blocked|unavailable)|account (is )?(disabled|suspended)/i;
-  const WD_FORGOT_RE = /forgot (your |my )?password|reset (your |my )?password|trouble signing in|can.?t sign in/i;
+  const WD_FORGOT_RE = /forgot (your |my )?password|reset (your |my )?password|trouble signing in|can.?t sign in|passwort vergessen|mot de passe oubli|olvid\w* (tu |su |la )?contrase|esquec\w* (a |sua )?senha|password dimenticat|wachtwoord vergeten|zapomnia\w* has/i;
+  // v17.95 — the same two messages as Workday writes them in its other languages.
+  const WD_EXISTS_X_RE = /existiert bereits|bereits (vorhanden|registriert|verwendet)|existe déjà|déjà (utilisé|enregistré)|ya existe|ya está (registrad|en uso)|já existe|já está (registrad|em uso)|esiste già|già (registrat|in uso)|bestaat al|al in gebruik|już istnieje|既に存在|已存在/i;
+  const WD_REFUSED_X_RE = /(e-?mail|adresse|kennwort|passwort)[^.]{0,60}\b(falsch|ungültig|nicht korrekt)|falsche[sn]? (e-?mail|kennwort|passwort)|(adresse|mot de passe)[^.]{0,60}\b(incorrecte?s?|invalides?|erronée?s?)|(correo|contraseña)[^.]{0,60}\b(incorrect[oa]s?|no válid[oa]s?|erróne[oa]s?)|(e-?mail|senha)[^.]{0,60}\b(incorret[oa]s?|inválid[oa]s?)|(e-?mail|password)[^.]{0,60}\b(errat[aoi]|non (corrett|valid)[aoi])|(e-?mail\w*|wachtwoord)[^.]{0,60}\b(onjuist|ongeldig|verkeerd)|nieprawidłow\w* (adres|has)/i;
   let _authDeadEnd = '';                          // why this job cannot get past the sign-in
   // v17.65 — set together with _authSkip once the job is known to be stuck for good.
   function jobDeadEnded() { return !!(_authDeadEnd && _authSkip); }
@@ -13986,7 +14106,7 @@
   function askMailboxForReset(since) {
     return new Promise((res) => {
       try {
-        chrome.runtime.sendMessage({ type: 'UA_MAIL_FIND_VERIFICATION', kind: 'reset', hosts: [location.hostname], companies: [], since }, (r) => {
+        chrome.runtime.sendMessage({ type: 'UA_MAIL_FIND_VERIFICATION', kind: 'reset', hosts: [location.hostname, 'myworkday.com'], companies: [], since }, (r) => {
           void chrome.runtime.lastError; res(r || { ok: false });
         });
       } catch (_) { res({ ok: false }); }
@@ -14129,8 +14249,8 @@
 
     // Workday's own error messages decide whether to create, sign in, or try the next password.
     const errText = workdayAuthErrorText();
-    const existsErr = /already (exists|registered|in use)|account.*already|email address is already/i.test(errText);
-    const wrongCredErr = /wrong email|wrong password|might be locked|incorrect|invalid (email|password)|couldn'?t find|no account|not recognized/i.test(errText);
+    const existsErr = /already (exists|registered|in use)|account.*already|email address is already/i.test(errText) || WD_EXISTS_X_RE.test(errText);
+    const wrongCredErr = /wrong email|wrong password|might be locked|incorrect|invalid (email|password)|couldn'?t find|no account|not recognized/i.test(errText) || (!existsErr && WD_REFUSED_X_RE.test(errText));
     if (existsErr && !auth.exists) { auth.exists = true; wdAuthSave(); await markAccountCreated(location.hostname); }
     // In-form switch link finder (NEVER the page-header utilityButtonSignIn).
     const inFormLink = (re) => $$('a,button,[role="button"]').filter(isVisible).find(b => {
@@ -14160,6 +14280,7 @@
     // Workday's "wrong email address or password / might be locked" → skip this job now.
     // (Not when this job just created the account: then the account isn't there yet — create it again.)
     if (onSignIn && WD_SIGNIN_REFUSED_RE.test(errText) && !_wdCreatedThisJob) return wdSkipRefusedSignIn(errText);
+    if (onSignIn && !existsErr && WD_REFUSED_X_RE.test(errText) && !_wdCreatedThisJob) return wdSkipRefusedSignIn(errText);
     /* Locked: no more attempts at all — each one would only extend the lock. */
     if (WD_LOCKED_RE.test(errText) && !/might be locked/i.test(errText)) return wdPasswordDeadEnd('the account is locked', candidates);
     /* A site where none of these passwords worked before, and the list has not

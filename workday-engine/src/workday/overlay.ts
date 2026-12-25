@@ -21,7 +21,8 @@ function removeOverlay() {
 
 const LABELS: Record<string, string> = {
   running: "Filling…",
-  paused: "Needs you",
+  paused: "Moved on",
+  retrying: "Trying again by itself…",
   review: "Ready to submit",
   done: "Submitted",
   error: "Error",
@@ -40,7 +41,7 @@ export function renderOverlay(run: RunState) {
     document.body.appendChild(host);
   }
   if (!root) return;
-  const color = { running: "#5bc08b", paused: "#e0a86a", review: "#c79a6a", done: "#5bc08b", error: "#e06a6a", idle: "#8892a8", filled: "#5bc08b" }[run.status];
+  const color = { running: "#5bc08b", retrying: "#5bc08b", paused: "#e0a86a", review: "#c79a6a", done: "#5bc08b", error: "#e06a6a", idle: "#8892a8", filled: "#5bc08b" }[run.status];
   const last = run.log[run.log.length - 1]?.msg ?? "";
   root.innerHTML = `
     <style>
@@ -58,13 +59,13 @@ export function renderOverlay(run: RunState) {
       <div class="msg"></div>
       <div class="row">
         ${run.status === "paused" || run.status === "error" ? '<button class="primary" data-a="resume">Resume</button>' : ""}
-        ${run.status === "running" ? '<button data-a="stop">Stop</button>' : ""}
+      ${run.status === "running" || run.status === "retrying" ? '<button data-a="stop">Stop</button>' : ""}
       </div>
     </div>`;
   const msg = root.querySelector(".msg") as HTMLElement;
-  msg.textContent = run.pauseReason || last;
-  root.querySelectorAll("button[data-a]").forEach((b) =>
-    b.addEventListener("click", () => {
+  msg.textContent = (run.pauseReason || last || "").replace(/,?\s*then click Resume\.?/gi, ".").replace(/\.\./g, ".");
+  root.querySelectorAll("button[data-a]").forEach(
+    (b) => b.addEventListener("click", () => {
       const a = (b as HTMLElement).dataset.a;
       if (a === "hide") removeOverlay();
       if (a === "resume") handlers.resume();

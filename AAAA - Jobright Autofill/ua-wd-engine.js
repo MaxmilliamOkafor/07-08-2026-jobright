@@ -114,6 +114,7 @@
     "感谢您的申请"
   ]);
   var JOB_GONE_RX = /(?:the\s+)?page\s+you(?:\s+are|['’]re)\s+looking\s+for\s+(?:doesn['’]t|does\s+not|no\s+longer)\s+exists?|die\s+seite,?\s+die\s+sie\s+suchen,?\s+(?:ist\s+nicht\s+(?:mehr\s+)?vorhanden|existiert\s+nicht)|la\s+page\s+que\s+vous\s+(?:recherchez|cherchez)\s+n['’]existe\s+pas|la\s+p[áa]gina\s+que\s+(?:busca|buscas|est[áa]\s+buscando)\s+no\s+existe|de\s+pagina\s+die\s+u\s+zoekt,?\s+bestaat\s+niet|la\s+pagina\s+che\s+stai\s+cercando\s+non\s+esiste|a\s+p[áa]gina\s+que\s+(?:voc[êe]\s+)?(?:procura|est[áa]\s+procurando)\s+n[ãa]o\s+existe/i;
+  var APPLY_MANUALLY_RX = /^(apply manually|manuell bewerben|postuler manuellement|(postularse|aplicar|solicitar) manualmente|candidatar-se manualmente|candidatura manuale|handmatig solliciteren)$/i;
   var ALREADY_APPLIED_RX = rx([
     "you(?:'ve|’ve| have) already applied",
     "already applied (for|to) this (job|position|role)",
@@ -686,9 +687,6 @@
   function text(el) {
     return (el?.textContent ?? "").replace(/\s+/g, " ").trim();
   }
-  // [ua] v17.81 — the text a person sees: never inline scripts, hidden templates or
-  // closed dialogs. Reading textContent, the words "Application Submitted" inside a
-  // page's own script made the sign-in screen count as a submitted application.
   function pageText() {
     const b = document.body;
     if (!b) return "";
@@ -789,6 +787,9 @@
     return score >= min ? best : null;
   }
   var DECLINE_RX2 = DECLINE_RX;
+  function within(p, ms) {
+    return Promise.race([p, new Promise((r) => setTimeout(() => r(null), ms))]);
+  }
 
   // src/workday/controls.ts
   var trustedFallback = false;
@@ -832,16 +833,15 @@
     const res = await chrome.runtime.sendMessage({ type: "wd:trustedType", text: value });
     return !!res?.ok;
   }
-  // [ua] v17.81 — Workday's hidden "beecatcher" (name "website", "This input is for
-  // robots only", from AIHawk's Workday notes): anything typed there marks the
-  // application as a bot's. Never written, whatever matched it.
   function isHoneypot(el) {
     try {
       const own = [el.getAttribute("data-automation-id"), el.id, el.name, el.getAttribute("aria-label"), el.placeholder].join(" ");
       if (/beecatcher/i.test(own)) return true;
-      const own2 = [...(el.labels ?? [])].map((l) => l.textContent).join(" ");
+      const own2 = [...el.labels ?? []].map((l) => l.textContent).join(" ");
       return /\brobots?\s+only\b/i.test(own2);
-    } catch { return false; }
+    } catch {
+      return false;
+    }
   }
   async function setText(target, value) {
     const el = inputIn(target);
@@ -1049,6 +1049,15 @@
       await sleep(150);
     }
   }
+  async function promptOptions(target) {
+    const input = q(sel("searchBox"), target) ?? q("input", target);
+    if (!input) return [];
+    await humanClick(input);
+    if (input.value) setNativeValue(input, "");
+    const listed = (await settledOptions(4e3)).map(text).filter(Boolean);
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    return listed;
+  }
   async function multiselectPick(target, wanted, opts = {}) {
     const min = opts.min ?? 0.6;
     if (multiselectSelected(target).some((s) => similarity(wanted, s) >= 0.85)) return true;
@@ -1064,14 +1073,11 @@
       await sleep(250);
       if (!opts.path && !opts.fallbackFirst && !opts.match) await dropWrongPicks(target, before, wanted, opts.strict ? "" : term, min);
       for (let depth = 0; depth < 3; depth++) {
-        const options = await settledOptions(depth ? 4e3 : 6e3);
+        const listed = await settledOptions(depth ? 4e3 : 6e3);
+        const options = opts.avoid ? listed.filter((o) => !opts.avoid(text(o))) : listed;
         if (!options.length) break;
         const want = opts.path ? path[Math.min(depth, path.length - 1)] : wanted;
-        /* opts.match: the option is chosen by what it says (an "Other" entry),
-           not by likeness. opts.strict: a shorter search word only finds the
-           list, the option must still match the whole name. */
-        let match = opts.match ? options.find((o) => opts.match(text(o))) ?? null
-          : bestMatch(options, want, min) ?? (term !== wanted && !opts.strict ? bestMatch(options, term, Math.max(min, 0.85)) : null);
+        let match = opts.match ? options.find((o) => opts.match(text(o))) ?? null : bestMatch(options, want, min) ?? (term !== wanted && !opts.strict ? bestMatch(options, term, Math.max(min, 0.85)) : null);
         if (!match && opts.fallbackFirst && (!opts.path || depth >= path.length - 1)) match = options[0];
         if (!match) break;
         const picked = text(match);
@@ -1136,14 +1142,18 @@
     if (!box) return false;
     const isOn = () => box.checked || box.getAttribute("aria-checked") === "true";
     if (isOn() === checked) return true;
-    // Workday's account-terms box sits under its label / a click overlay and
-    // updates late: one click and an 80 ms look paused 7 sign-ups in an evening.
     const label = box.id ? q(`label[for="${CSS.escape(box.id)}"]`) : null;
     for (const el of [box, label, box.closest("label"), box.parentElement]) {
       if (!el) continue;
       await humanClick(el);
       if (await waitFor(() => isOn() === checked, 1e3, 80).catch(() => false)) return true;
-      if (isOn() !== checked && el === box) { try { box.click(); } catch {} if (isOn() === checked) return true; }
+      if (isOn() !== checked && el === box) {
+        try {
+          box.click();
+        } catch {
+        }
+        if (isOn() === checked) return true;
+      }
     }
     return isOn() === checked;
   }
@@ -1249,10 +1259,6 @@
     const m = q(sel("dateMonth"), target)?.value ?? "";
     return [y, m].filter(Boolean).join("-");
   }
-  /* The real <input type="file"> for an upload control. On live Workday the
-     "Select files" button (select-files) comes before the hidden input, and the
-     upload was handed the button: no input inside it, so it gave up in the same
-     second — "Upload didn't confirm" on 20 jobs in one evening. */
   function fileInputFor(target) {
     if (!target) return null;
     if (target.matches('input[type="file"]')) return target;
@@ -1363,8 +1369,6 @@
     return `${host2}|${reqId}`;
   }
   function nextButton() {
-    // Any visible "Save and Continue" / "Next" button counts, not only the footer's:
-    // GSK, CareSource and JLL draw it elsewhere, and the run stopped on "Couldn't find".
     return byAid("next") ?? qa("footer button, [data-automation-id*='footer'] button").find(
       (b) => isVisible(b) && (NEXT_TEXT_RX.test(text(b)) || SUBMIT_RX.test(text(b)))
     ) ?? qa("button, [role='button']").find((b) => isVisible(b) && !b.disabled && !b.closest('[id^="ua-"], plasmo-csui') && NEXT_TEXT_RX.test(text(b))) ?? null;
@@ -1697,9 +1701,6 @@
     const btns = qa("button, [role='button'], input[type='submit']", scope).filter(isVisible);
     return btns.find((b) => b.type === "submit" && !/forgot/i.test(text(b))) ?? btns.find((b) => /^\s*(submit|continue)\s*$/i.test(text(b) || b.value || "")) ?? btns.find((b) => label.test(text(b))) ?? null;
   }
-  // Workday's Sign In / Create Account button is often not itself visible: a
-  // transparent click_filter beside it takes the clicks. Looking only for a visible
-  // button paused 8 sign-ins in an evening; it may also be drawn a moment late.
   function coveredSubmit(key2, label) {
     for (const b of qa(sel(key2))) {
       const f = b.parentElement?.querySelector(sel("clickFilter"));
@@ -1842,17 +1843,6 @@
   function fullName(p) {
     return `${p.personal.firstName} ${p.personal.lastName}`.trim();
   }
-  function monthsBetween(a, b) {
-    const [ay, am] = a.split("-").map(Number);
-    const now = /* @__PURE__ */ new Date();
-    const [by, bm] = b ? b.split("-").map(Number) : [now.getFullYear(), now.getMonth() + 1];
-    return Math.max(0, (by - ay) * 12 + ((bm || 1) - (am || 1)));
-  }
-  /* v17.77 — your TOTAL career years, the same number every other form gets:
-     the extension's own answer first (your profile editor figure, else your
-     work history), else your roles here with overlapping roles counted once.
-     It used to count only roles mentioning the skill in the question, so a
-     9-year career could answer "2" to "years of Python". */
   function yearsOfExperience(p, _label) {
     try {
       if (typeof window !== "undefined" && typeof window.__uaWdYears === "function") {
@@ -1861,14 +1851,18 @@
       }
     } catch {
     }
-    const idx = (s) => { const [y, m] = String(s).split("-").map(Number); return y * 12 + ((m || 1) - 1); };
+    const idx = (s) => {
+      const [y, m] = String(s).split("-").map(Number);
+      return y * 12 + ((m || 1) - 1);
+    };
     const now = /* @__PURE__ */ new Date(), nowIdx = now.getFullYear() * 12 + now.getMonth();
-    const spans = p.work.filter((w) => w.start).map((w) => [idx(w.start), w.current || !w.end ? nowIdx : idx(w.end)])
-      .filter((s) => !isNaN(s[0]) && !isNaN(s[1]) && s[0] <= s[1]).sort((a, b) => a[0] - b[0]);
+    const spans = p.work.filter((w) => w.start).map((w) => [idx(w.start), w.current || !w.end ? nowIdx : idx(w.end)]).filter((s) => !isNaN(s[0]) && !isNaN(s[1]) && s[0] <= s[1]).sort((a, b) => a[0] - b[0]);
     let months = 0, cur = null;
     for (const s of spans) {
-      if (!cur || s[0] > cur[1]) { if (cur) months += cur[1] - cur[0]; cur = s.slice(); }
-      else cur[1] = Math.max(cur[1], s[1]);
+      if (!cur || s[0] > cur[1]) {
+        if (cur) months += cur[1] - cur[0];
+        cur = s.slice();
+      } else cur[1] = Math.max(cur[1], s[1]);
     }
     if (cur) months += cur[1] - cur[0];
     return Math.floor(months / 12);
@@ -1886,21 +1880,12 @@
     }
     return null;
   }
-  function countryInText(text2, p) {
-    const t = norm(text2);
-    const candidates = [...p.answers.authorizedCountries, p.personal.address.country, "united states", "united kingdom", "canada", "ireland", "germany", "france", "india", "australia", "netherlands", "spain", "singapore"];
-    return candidates.find((c) => c && t.includes(norm(c))) ?? null;
-  }
-  function authorizedFor(label, ctx) {
-    const p = ctx.profile;
-    const c = countryInText(label, p) ?? countryInText(ctx.job?.location ?? "", p) ?? p.personal.address.country;
-    return p.answers.authorizedCountries.some((a) => similarity(a, c) >= 0.85);
-  }
   var EEO_RX = new RegExp([Q.gender, Q.hispanic, Q.ethnicity, Q.veteran, Q.disability].map((r) => r.source).join("|"), "iu");
   var CONTACT_RX = new RegExp(
     [Q.firstName, Q.lastName, Q.fullName, Q.email, Q.phone, Q.address1, Q.city, Q.postal, Q.country, Q.region, Q.linkedin, Q.github, Q.website].map((r) => r.source).join("|"),
     "iu"
   );
+  var PAST_JOB_RX = /\b(was|were) your\b[^?]{0,30}\b(e-?mail|location|office|work ?site|(employee|staff|worker|personnel|associate) (id|number|no))\b|\b(previous|former|past)\b[^?]{0,30}\be-?mail\b|\b(manager|supervisor|referr\w*|reference|recruiter)\b[^?]{0,20}\be-?mail\b/i;
   function optionFor(answer, options) {
     if (!options.length) return answer;
     const num = answer.match(/^\s*(\d+(?:\.\d+)?)\s*\+?\s*(years?|yrs?)?\s*$/i);
@@ -1917,7 +1902,7 @@
     }
     return score >= 0.6 ? best : null;
   }
-  function startDateInTwoWeeks(now = new Date()) {
+  function startDateInTwoWeeks(now = /* @__PURE__ */ new Date()) {
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 14);
     const p2 = (n) => String(n).padStart(2, "0");
     return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
@@ -1973,9 +1958,6 @@
   }
   async function resolveAnswer(label, kind, options, ctx, llm) {
     const norm2 = normalizeLabel(label);
-    /* [ua] v17.72: a yes/no question with one safe answer (sponsorship, right to
-       work, a second citizenship, export control) is decided by the host's rules
-       first — before a saved answer or the AI could put "Yes" on it. */
     if (hooks.knockout && options.length) {
       const k = await Promise.resolve(hooks.knockout(label)).catch(() => null);
       const hit = k ? options.find((o) => similarity(o, k) >= 0.85) : null;
@@ -1990,6 +1972,11 @@
       const a = await hooks.answer(label, kind, options).catch(() => null);
       const pick2 = a ? optionFor(a, options) : null;
       if (pick2) return { answer: pick2, source: "host" };
+    }
+    if (PAST_JOB_RX.test(label)) {
+      const a = !options.length && hooks.answer ? await hooks.answer(label, kind, options).catch(() => null) : null;
+      if (a) return { answer: a, source: "host" };
+      if (!options.length) return null;
     }
     if (SENSITIVE_RX2.test(label)) return null;
     for (const [rx2, fn] of RULES) {
@@ -2057,19 +2044,17 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       );
       const pick2 = JSON.parse(reply.match(/\{[\s\S]*\}/)?.[0] ?? "{}").option;
       let exact = pick2 ? options.find((o) => o === pick2 || similarity(o, pick2) >= 0.95) : void 0;
-      // A science degree is never an arts one, or the reverse: CrowdStrike got
-      // "Master of Science, AI and ML" → "Master of Arts (MA)". Then take the
-      // plain "Master's" / "Bachelor's" option if the list has one, else leave it.
       const sci = (s) => /\bscience\b|\b[mb]\.?\s?sc\b|\(m?b?sc?\)|\bm\.?s\.?$|\bb\.?s\.?$|\bms\b|\bbs\b/i.test(s);
       const art = (s) => /\barts?\b|\([mb]\.?a\.?\)|\b[mb]\.?a\.?$/i.test(s) && !/\bbusiness\b|\bmba\b/i.test(s);
-      if (exact && ((sci(value) && art(exact) && !sci(exact)) || (art(value) && sci(exact) && !art(exact)))) {
-        // Marmon's list had no plain "Master's", so the degree was left blank:
-        // a same-level option of the right kind first, then one naming only the level.
+      if (exact && (sci(value) && art(exact) && !sci(exact) || art(value) && sci(exact) && !art(exact))) {
         const lvl = /master|\bm\.?sc?\b|\bms\b/i.test(value) ? /\bmaster|\bgraduate\b|\bpost-?graduate\b/i : /bachelor|\bb\.?sc?\b|\bbs\b/i.test(value) ? /\bbachelor|\bundergraduate\b/i : null;
         const right = (o) => sci(value) ? sci(o) && !art(o) : art(o) && !sci(o);
         const plain = (o) => !sci(o) && !art(o) && !/\b(business|mba|education|fine|laws?|engineering|philosophy|public|social|nursing|divinity|music|architecture)\b/i.test(o);
         exact = lvl ? options.find((o) => lvl.test(o) && right(o)) ?? options.find((o) => lvl.test(o) && plain(o)) : void 0;
-        if (!exact) { ctx.log(`"${value}": no matching option ("${pick2}" is a different degree)`); return false; }
+        if (!exact) {
+          ctx.log(`"${value}": no matching option ("${pick2}" is a different degree)`);
+          return false;
+        }
       }
       if (!exact) return false;
       ctx.log(`"${value}" → "${exact}" (translated option)`);
@@ -2100,9 +2085,6 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     if (!value) return false;
     const existing = readValue(kindOf(c) === "none" ? el : c);
     const keep = existing && (touched.has(c) || !TENANT_DEFAULTS.has(key2) && !caseOnly(existing, value));
-    // [ua] Work / education entries: the profile wins over what Workday's CV
-    // parser pre-filled (the same job twice, another job's company), unless you
-    // edited the field yourself.
     if (force && existing && !touched.has(c) && same(existing, value)) return true;
     if (hooks.keepExisting?.() && keep && !(force && !touched.has(c))) return true;
     await pace(ctx);
@@ -2110,7 +2092,6 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       if (e instanceof NeedsHuman) return false;
       throw e;
     });
-    // Irish / UK county lists say "Co. Dublin" / "County Dublin", not "Dublin" (Intel).
     if (!ok && key2 === "region" && kindOf(c) === "dropdown") {
       const base = String(value).replace(/^(co\.?|county)\s+/i, "").replace(/\s+county$/i, "");
       for (const v of [base, `Co. ${base}`, `County ${base}`, `${base} County`, `Co ${base}`]) {
@@ -2199,7 +2180,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     }
   }
   function thisMonth() {
-    const n = new Date();
+    const n = /* @__PURE__ */ new Date();
     return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}`;
   }
   async function markCurrentRole(ctx, sectionEl) {
@@ -2207,9 +2188,6 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     if (!first) return;
     const box = field("currentlyF", first);
     if (!box) {
-      // v17.62: no "I currently work here" box on this tenant. Workday then
-      // requires To; a current role ends "this month" (shi.wd12: "The field
-      // To is required" stopped the engine and the job timed out at 300s).
       const start0 = dateContainer(first, "start");
       const end0 = dateContainer(first, "end");
       if (start0 && readValue(start0) && end0 && !readValue(end0)) {
@@ -2251,8 +2229,16 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     if (cc !== "39") d = d.replace(/^0+/, "");
     return d;
   }
+  var PLACE_RX = /\b(taiwan|china|hong kong|japan|korea|india|singapore|malaysia|indonesia|philippines|thailand|vietnam|australia|new zealand|canada|usa?|united states|mexico|brazil|argentina|chile|colombia|peru|uk|united kingdom|ireland|germany|france|spain|portugal|italy|netherlands|belgium|luxembourg|switzerland|austria|poland|czech\w*|slovakia|hungary|romania|bulgaria|greece|turkey|israel|uae|dubai|saudi arabia|egypt|south africa|nigeria|kenya|sweden|norway|denmark|finland|iceland|estonia|latvia|lithuania|ukraine|russia|apac|latam|asia|africa|middle east|north america)\b/i;
+  function foreignBoard(option, home) {
+    const m = String(option || "").match(/\(([^)]+)\)\s*$/) ?? String(option || "").match(/\s[-–]\s([^-–]+)$/);
+    if (!m || !PLACE_RX.test(m[1])) return false;
+    const h = String(home || "").trim().toLowerCase();
+    return !(h && m[1].toLowerCase().includes(h));
+  }
   async function sourceFallback(ctx, c) {
     const src = ctx.profile.answers.source;
+    const avoid = (o) => foreignBoard(o, ctx.profile.personal.address.country);
     const paths = [
       [["Social Media", src], false],
       [["Social Networking", src], false],
@@ -2271,13 +2257,29 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       [["Company Website", "Other"], true],
       [["Other", "Other"], true]
     ];
+    const top = kindOf(c) === "dropdown" ? [] : await promptOptions(c);
+    const has = (name) => !top.length || top.length >= 30 || top.some((o) => !avoid(o) && similarity(o, name) >= 0.75);
     for (const [path, fallbackFirst] of paths) {
-      if (await multiselectPick(c, path[path.length - 1], { path, min: 0.75, fallbackFirst })) {
+      if (!has(path[0])) continue;
+      if (await multiselectPick(c, path[path.length - 1], { path, min: 0.75, fallbackFirst, avoid })) {
         ctx.log(`How did you hear about us → ${multiselectSelected(c).join(", ") || path.join(" › ")}`);
         return true;
       }
     }
-    for (const v of [`${src} Job Posting`, "Job Board", "Online Job Board", "Social Media", "Internet", "Company Website", "Careers Website", "Other"]) if (await selectDropdown(c, v, 0.75)) return true;
+    const listed = kindOf(c) === "dropdown" ? (await optionsOf(c).catch(() => [])).filter((o) => !avoid(o)) : [];
+    for (const v of [`${src} Job Posting`, "Job Board", "Online Job Board", "Social Media", "Internet", "Company Website", "Career Site", "Careers Website", "Other"]) {
+      const hit = listed.filter((o) => similarity(o, v) >= 0.75).sort((a, b) => similarity(b, v) - similarity(a, v))[0];
+      if (hit && await selectDropdown(c, hit, 0.95)) return true;
+      if (!listed.length && await selectDropdown(c, v, 0.75)) return true;
+    }
+    if (top.length) {
+      for (const v of ["Company Website", "Career Site", "Careers Website", "Website", "Internet", "Other"]) {
+        const hit = top.find((o) => !avoid(o) && similarity(o, v) >= 0.75);
+        if (hit && await multiselectPick(c, hit, { min: 0.95, avoid })) return true;
+      }
+      const plain = isRequired(c) ? top.find((o) => !avoid(o) && !/refer|employee|recruit|agency|alumni|event|fair|campus|universit|college|school|contact|previous|internal/i.test(o)) : void 0;
+      if (plain && await multiselectPick(c, plain, { min: 0.95, avoid })) return true;
+    }
     return false;
   }
   async function myInformation(ctx) {
@@ -2288,7 +2290,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       handled.add(c);
       if (!readValue(c) && ctx.profile.answers.source) {
         await pace(ctx);
-        const ok = await multiselectPick(c, ctx.profile.answers.source) || await selectDropdown(c, ctx.profile.answers.source) || await sourceFallback(ctx, c);
+        const ok = await multiselectPick(c, ctx.profile.answers.source, { avoid: (o) => foreignBoard(o, me.address.country) }) || await selectDropdown(c, ctx.profile.answers.source) || await sourceFallback(ctx, c);
         if (!ok && isRequired(c)) ctx.flag(labelOf(c) || "How did you hear about us", `No option like "${ctx.profile.answers.source}"`);
       }
     }
@@ -2296,11 +2298,9 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     if (prev) {
       const c = containerOf(prev);
       handled.add(c);
-      if (!readValue(c)) await selectRadio(c, ctx.profile.answers.previouslyWorkedHere ? "Yes" : "No");
+      if (!readValue(c)) await selectRadio(c, ctx.profile.answers.previouslyWorkedHere || workedHere(ctx.profile.work.map((w) => w.company), location.hostname) ? "Yes" : "No");
     }
     if (await fill(ctx, "country", me.address.country)) await waitStable(500, 8e3);
-    // No name in any profile this engine can read: say so, rather than press on and
-    // meet "Given Name(s) is required" (CareSource, GSK, SailPoint, Genpact).
     for (const [k, v, what] of [["firstName", me.firstName, "first name"], ["lastName", me.lastName, "last name"]]) {
       const el = field(k);
       if (el && !v && !readValue(containerOf(el))) ctx.flag(labelOf(containerOf(el)) || what, `Your profile has no ${what} — add it in the extension's Profile (side panel)`);
@@ -2335,10 +2335,10 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     const email = field("email");
     if (email && !readValue(containerOf(email))) await fill(ctx, "email", me.email);
   }
-  function uniqueBy(items, key) {
+  function uniqueBy(items, key2) {
     const seen = /* @__PURE__ */ new Set();
     return items.filter((t) => {
-      const k = key(t);
+      const k = key2(t);
       if (seen.has(k)) return false;
       seen.add(k);
       return true;
@@ -2359,8 +2359,6 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       handled.add(start);
       if (!sameDate(dateValue(start), w.start) && !await setDate(start, w.start)) ctx.flag(`${w.company} start date`, "Date didn't stick");
     }
-    // [ua] An end date before the start date (a CV typo) makes Workday stop with
-    // "Must end after start date" on every save; leave the end date out instead.
     const endBeforeStart = !!(w.start && w.end && w.end < w.start);
     if (endBeforeStart) ctx.flag(`${w.company} end date`, `End ${w.end} is before start ${w.start} in your profile: left empty`);
     if (!w.current && w.end && !endBeforeStart) {
@@ -2370,7 +2368,6 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
         if (!sameDate(dateValue(end), w.end) && !await setDate(end, w.end)) ctx.flag(`${w.company} end date`, "Date didn't stick");
       }
     } else if (w.current && !cur) {
-      // A current role where the site has no "currently work here" box: To is this month.
       const end = dateContainer(block, "end");
       if (end && !readValue(end)) {
         handled.add(end);
@@ -2410,12 +2407,6 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     }
     return best;
   }
-  /* v17.66 — Workday's "School or University" search box. Your school, found
-     by its full name or by its distinctive words ("Derby" for "University of
-     Derby") but only ever picked when the result matches the WHOLE name (≥0.8):
-     "University of Dundee" is not "University of Derby". Not in the tenant's
-     list → its own "Other" / "Not Listed" entry, which is what these forms ask
-     for. Never the first result, never a school you did not attend. */
   var SCHOOL_FILLER_RX = /^(the|of|and|for|at|in|de|del|la|le|university|universit[yéaà]|universidad|universidade|universität|college|school|institute|institut|instituto|of technology|polytechnic|academy|campus)$/i;
   var OTHER_SCHOOL_RX = /^\s*(other|others|not listed|school not listed|institution not listed|university not listed|none of the above|andere|sonstige|autre|otro|outro|altro|overig|inne)\b|\bnot (on the |in the )?list(ed)?\b/i;
   function schoolSearchTerms(name) {
@@ -2433,6 +2424,29 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     for (const term of ["Other", "Not Listed"]) if (await multiselectPick(target, term, { match: (t) => OTHER_SCHOOL_RX.test(t), terms: [term] })) return true;
     return false;
   }
+  function pickDegreeCode(options, wanted) {
+    const codeOf = (o) => o.replace(/[.\s]/g, "").toUpperCase();
+    const codes = options.filter((o) => /^(B|M)(A|S|SC|BA|ENG|FA|ED)$|^PHD$|^JD$|^MD$|^AA$|^AS$/.test(codeOf(o)));
+    if (codes.length < 3) return null;
+    const w = String(wanted || "");
+    let want = [];
+    if (/\bph\.?\s?d\b|\bd\.?\s?phil\b|doctor of philosophy|^\s*doctorate/i.test(w)) want = ["PHD"];
+    else if (/\bm\.?b\.?a\b|master'?s? (of|in) business administration/i.test(w)) want = ["MBA"];
+    else if (/\bb\.?b\.?a\b/i.test(w)) want = ["BBA", "BA"];
+    else {
+      const lvl = degreeLevel(w);
+      const L = lvl === "master" ? "M" : lvl === "bachelor" ? "B" : "";
+      if (!L) return null;
+      if (/engineering\b.*\b(of|in)\b|\bof engineering\b|\b[bm]\.?\s?eng\b/i.test(w)) want = [L + "ENG"];
+      else if (/\b(of|in) arts\b|\b[bm]\.?\s?a\b/i.test(w)) want = [L + "A"];
+      else if (/science|\b[bm]\.?\s?sc?\b|^\s*(master|bachelor)'?s?(\s+degree)?\s*$/i.test(w)) want = [L + "S", L + "SC"];
+    }
+    for (const x of want) {
+      const hit = options.find((o) => codeOf(o) === x);
+      if (hit) return hit;
+    }
+    return null;
+  }
   async function fillEducation(ctx, block, e) {
     const school = field("schoolF", block);
     if (school) {
@@ -2445,7 +2459,8 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     let degree = e.degree;
     const degEl = field("degreeF", block);
     if (degEl && degree && kindOf(containerOf(degEl)) === "dropdown") {
-      const pick2 = pickDegreeOption(await optionsOf(containerOf(degEl)).catch(() => []), degree);
+      const listed = await optionsOf(containerOf(degEl)).catch(() => []);
+      const pick2 = pickDegreeCode(listed, degree) ?? pickDegreeOption(listed, degree);
       if (pick2) degree = pick2;
     }
     await fill(ctx, "degreeF", degree, block);
@@ -2469,9 +2484,11 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       await setDate(end, e.end);
     }
   }
+  function fileListed(name) {
+    const n = name.toLowerCase();
+    return uploadedFileNames().some((x) => x.toLowerCase().includes(n) || n.includes(x.toLowerCase().trim() || "\0")) || text(document.body).toLowerCase().includes(n);
+  }
   async function uploadDocuments(ctx) {
-    // Never the extension's own "add a resume" box (#ua-resume-file in its panel):
-    // picking it cost 20s per job and added the CV to your resume list again.
     const inputs = [...new Set(qa(sel("fileInput") + ', input[type="file"]').map(fileInputFor))].filter((i) => i && !i.closest('[id^="ua-"], .ua-panel, plasmo-csui'));
     if (!inputs.length) return;
     const cv = pickCv(ctx);
@@ -2490,10 +2507,6 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
           await sleep(300);
         }
         ctx.log(`Uploading CV: ${cv.name}`);
-        // [ua] v17.91 (21 Dec 2026, Max: "it shouldn't ask me, just resume
-        // always"): a slow upload no longer pauses the run. One more look,
-        // one more try only when no file shows at all, then on: Workday's own
-        // check on Next says whether the CV is really missing.
         let up = await uploadFile(cvInput, cv);
         if (!up) {
           ctx.log("CV upload not confirmed yet, looking again", "warn");
@@ -2509,17 +2522,13 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     }
     if (cl) {
       const target = clInput ?? (cvInput?.multiple ? cvInput : null);
-      if (target && !uploadedFileNames().some((n) => n.includes(cl.name.slice(0, 12)))) {
+      if (target && !fileListed(cl.name)) {
         ctx.log(`Uploading cover letter: ${cl.name}`);
         await uploadFile(target, cl);
         await waitStable(400, 1e4);
       }
     }
   }
-  /* [ua] Does this Work Experience entry show the profile job w? Title,
-     company and from / to are compared (Workday's CV parser pre-fills entries,
-     e.g. a second copy of the current job with another job's end date, and
-     Workday then refuses the page with "Must end after start date"). */
   function workMatches(block, w) {
     const val = (k) => {
       const el = field(k, block);
@@ -2540,7 +2549,6 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     const n = (s) => String(s ?? "").toLowerCase().replace(/\s+/g, " ").trim();
     return n(a) === n(b);
   }
-  // "2022-8" / "2022-08" / "2022-08-01" all match "2022-08".
   function sameDate(shown, want) {
     const p = (s) => String(s ?? "").split("-").filter(Boolean).slice(0, 2).map((x) => String(Number(x)));
     const a = p(shown), b = p(want);
@@ -2561,10 +2569,19 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       ctx.log(`Re-filled ${fixed} ${anchor === "jobTitleF" ? "work" : "education"} entr(ies) that came back empty or different from your profile`, "warn");
     }
   }
+  function workedHere(companies, host2) {
+    const words = (x) => ` ${x.toLowerCase().replace(/[^a-z0-9&]+/g, " ").trim()} `;
+    const t = words(/^([a-z0-9-]+)\.(?:wd\d+\.)?myworkday/i.exec(host2)?.[1] ?? "");
+    return t.trim().length > 1 && companies.some((c) => c && words(c).trim().length > 1 && (words(c).includes(t) || t.includes(words(c))));
+  }
+  function skillLimit(t) {
+    const m = /\b(?:up to|maximum(?: of)?|max\.?|no more than|at most)\s+(\d{1,2})\b[^.]{0,40}\bskills?\b/i.exec(String(t || ""));
+    return m ? Number(m[1]) : 0;
+  }
   async function myExperience(ctx) {
     await hooks.beforeExperience?.();
     const p = ctx.profile;
-    const work = section("workSection", /work experience|employment history|berufserfahrung|expérience professionnelle|experiencia (laboral|profesional)|experiência profissional|esperienza (lavorativa|professionale)|werkervaring|doświadczenie zawodowe|職歴|工作经历/iu);
+    const work = section("workSection", /work experience|(work|job|career|employment) history|professional experience|berufserfahrung|expérience professionnelle|experiencia (laboral|profesional)|experiência profissional|esperienza (lavorativa|professionale)|werkervaring|doświadczenie zawodowe|職歴|工作经历/iu);
     if (work && p.work.length) {
       const bs = await ensureBlockCount(ctx, work, "jobTitleF", p.work.length);
       for (let i = 0; i < Math.min(bs.length, p.work.length); i++) await fillWork(ctx, bs[i], p.work[i]);
@@ -2597,8 +2614,6 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       }
     }
     const langs = section("langSection", /^(languages?|sprachen?|langues?|idiomas?|lingue|talen|języki|語学|语言)/iu);
-    // [ua] Each language once: the same language twice (from the profile and the
-    // CV) made Workday stop with "Duplicate language entries are not allowed".
     const langList = uniqueBy(p.languages.filter((l) => l && l.language), (l) => l.language.trim().toLowerCase());
     if (langs && langList.length && q(sel("langF"), langs)) {
       const bs = await ensureBlockCount(ctx, langs, "langF", langList.length);
@@ -2618,7 +2633,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     if (skillsEl) {
       const c = containerOf(skillsEl);
       handled.add(c);
-      const max = Math.min(10, ctx.settings.maxSkills || 10);
+      const max = Math.min(10, ctx.settings.maxSkills || 10, skillLimit(text(c.closest('[role="group"], section, fieldset') ?? c)) || 10);
       const list = (ctx.docs?.tailored?.skills ?? p.skills).slice(0, max);
       let added = 0;
       for (const s of list) {
@@ -2633,8 +2648,6 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       ctx.log(`Skills: ${added} added`);
     }
     await uploadDocuments(ctx);
-    // [ua] Each address once ("You can't add duplicate website URLs" when the
-    // website and GitHub, or LinkedIn and website, are the same link).
     const sites = uniqueBy([field("linkedin") ? "" : p.personal.linkedin, p.personal.github, p.personal.website].filter(Boolean), (u) => u.trim().toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/[/#?]+$/, ""));
     const web = section("webSection", /^(websites?|webseiten?|sites? web|sitios web|sites|siti web|websites?|strony)/iu);
     if (web && sites.length) {
@@ -2856,7 +2869,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       <div class="msg"></div>
       <div class="row">
         ${run.status === "paused" || run.status === "error" ? '<button class="primary" data-a="resume">Resume</button>' : ""}
-        ${run.status === "running" || run.status === "retrying" ? '<button data-a="stop">Stop</button>' : ""}
+      ${run.status === "running" || run.status === "retrying" ? '<button data-a="stop">Stop</button>' : ""}
       </div>
     </div>`;
     const msg = root.querySelector(".msg");
@@ -2948,7 +2961,6 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
         broadcast(run);
       },
       async llm(system, prompt) {
-        // Capped: an answer that never came held My Information for 2 minutes in silence.
         const r = await within(chrome.runtime.sendMessage({ type: "wd:llm", system, prompt, json: true, maxTokens: 600 }), 2e4);
         if (!r?.ok) throw new Error(r ? r.error : "LLM unavailable or too slow");
         return r.text;
@@ -2961,12 +2973,8 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     return ctx;
   }
   async function clickNext(ctx) {
-    // A slow Workday page draws its footer late: wait for it rather than give up at once.
     const btn = nextButton() ?? await waitFor(nextButton, 8e3, 250).catch(() => null);
     if (!btn) throw new NeedsHuman("Couldn't find the Next / Save and Continue button.");
-    // [ua] v17.82 — Submit on a step that is not Review (a one-step application, or a
-    // tenant whose last step has another name): this is the last step. It used to end
-    // the run with no word, and the host reported "stopped without finishing".
     if (isSubmitButton(btn)) return submitOrHold(ctx, btn);
     const before = `${activeStepName()}|${detectPage()}`;
     await humanClick(btn);
@@ -3004,9 +3012,7 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     return "stop";
   }
   async function fillAndNext(ctx, handler) {
-    // The step bar can say "My Information" before its fields are drawn; filling
-    // then found nothing and went straight to looking for Next.
-    await waitFor(() => qa('[data-automation-id^="formField-"]').some(isVisible), 1e4, 250).catch(() => null);
+    await waitFor(() => qa('[data-automation-id^="formField-"], [data-automation-id="Add"], [data-automation-id="add-button"], input[type="file"]').some(isVisible) || qa("button").some((b) => isVisible(b) && /^\s*add( another)?\b/i.test(text(b))), 2e4, 250).catch(() => null);
     if (handler) await handler(ctx);
     await genericFill(ctx);
     await ctx.save();
@@ -3014,9 +3020,6 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     if (hooks.advance && !hooks.advance() && !flags.length) return pageFilled(ctx);
     if (flags.length) {
       const ask = `Answer ${flags.length} field(s) on this page, then click Resume: ${flags.map((f) => f.label).join(", ").slice(0, 300)}`;
-      // [ua] v17.91: never stop before trying Next. Workday refuses the page
-      // when a field it needs is empty, and the run stops only then. The last
-      // step (Submit) still stops first: nothing is sent with fields open.
       const b0 = nextButton();
       if (b0 && isSubmitButton(b0)) throw new NeedsHuman(ask);
       ctx.log(`Going on past ${flags.length} open field(s): ${flags.map((f) => f.label).join(", ").slice(0, 200)}`, "warn");
@@ -3091,7 +3094,13 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       case "selfIdentify":
         return fillAndNext(ctx, selfIdentify);
       case "review": {
-        const missing = reviewDiff(ctx);
+        let missing = reviewDiff(ctx);
+        for (let t = 0, same2 = 0; missing.length && t < 16 && same2 < 4; t++) {
+          await sleep(500);
+          const now = reviewDiff(ctx);
+          same2 = now.length === missing.length ? same2 + 1 : 0;
+          missing = now;
+        }
         if (missing.length) ctx.log(`Not visible on Review (check): ${missing.join(", ")}`, "warn");
         if (ctx.run.llmFilled.length) ctx.log(`AI-answered (please check): ${ctx.run.llmFilled.map((x) => x.label).join("; ")}`, "warn");
         const btn = nextButton();
@@ -3101,8 +3110,20 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       case "submitted":
         await markSubmitted(ctx.run);
         return "stop";
-      case "candidateHome":
+      case "candidateHome": {
+        const posting = String(ctx.job?.url || "").replace(/[?#].*$/, "").replace(/\/apply(\/.*)?$/, "").replace(/\/$/, "");
+        const k = `ua-wd-home|${ctx.run.jobKey ?? ""}`;
+        const n = Number(sessionStorage.getItem(k) || 0);
+        if (/\/job\//.test(posting) && new URL(posting, location.href).host === location.host && n < 3) {
+          sessionStorage.setItem(k, String(n + 1));
+          await ctx.save();
+          ctx.log("On your Workday home page — going back to this job's application");
+          location.href = `${posting}/apply/applyManually`;
+          await sleep(1e4);
+          return "stop";
+        }
         throw new NeedsHuman("You're on your candidate home page. Open the job (or the draft under My Applications), then click Resume.");
+      }
       case "alreadyApplied":
         throw new Error("You have already applied for this job (Workday allows one application per job)");
       case "jobGone":
@@ -3125,9 +3146,6 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
         return "stop";
       }
       default: {
-        // 22 jobs in one evening paused here: right after signing in (Workday's bar
-        // still on "Create Account/Sign In") and on postings whose Apply never
-        // opened. The way on is nearly always one of these, in this order.
         ctx.run.attempts++;
         const choice = byAid("applyManually") ?? buttonByText(APPLY_MANUALLY_RX) ?? byAid("useLastApplication");
         if (choice && isVisible(choice)) {
@@ -3163,7 +3181,6 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       }
     }
   }
-  var APPLY_MANUALLY_RX = /^(apply manually|manuell bewerben|postuler manuellement|(postularse|aplicar|solicitar) manualmente|candidatar-se manualmente|candidatura manuale|handmatig solliciteren)$/i;
   function manualApplyUrl(href) {
     const base = String(href).replace(/[?#].*$/, "").replace(/\/apply(\/.*)?$/, "").replace(/\/$/, "");
     return /\/job\//.test(base) ? `${base}/apply/applyManually` : "";
@@ -3199,11 +3216,6 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
         run.pauseReason = void 0;
         ctx.log("Stopped");
       } else if (err instanceof NeedsHuman && (run.autoTries || 0) < AUTO_TRIES.length) {
-        // [ua] v17.91 (21 Dec 2026, Max: "in general i dont need 'Workday
-        // autopilot · Needs you', just resume without needing my manual
-        // effort"): no stop waits for a Resume click. The run tries again by
-        // itself after a short wait (a slow upload, a late field, a CAPTCHA
-        // or email link that clears), a few times on each page.
         const wait = AUTO_TRIES[run.autoTries || 0];
         run.autoTries = (run.autoTries || 0) + 1;
         run.status = "retrying";
@@ -3214,8 +3226,6 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
         scheduleAutoRetry(wait);
         return;
       } else if (err instanceof NeedsHuman) {
-        // Every retry on this page used: the job ends here and the queue moves
-        // on. Nothing waits for you.
         run.status = "paused";
         run.pauseReason = `Gave up after ${AUTO_TRIES.length} tries by itself: ${err.reason}`;
         ctx.log(`Gave up on this job, moving on: ${err.reason}`, "warn");
@@ -3251,15 +3261,16 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     hooks.onFinish?.(ctx.run, "review");
     return "stop";
   }
-  // [ua] v17.82 — Submit reached on a step other than Review.
   async function submitOrHold(ctx, btn) {
     ctx.log(`Submit is on this step (${ctx.page}) — it is the last one`);
     if (hooks.autoSubmit?.()) return submitApplication(ctx, btn, ctx.page);
     return holdForReview(ctx, btn);
   }
   async function submitApplication(ctx, btn, from = "review") {
-    // [ua] v17.88 — Job Genie still tailoring this job's CV and cover letter: wait for it.
-    try { if (globalThis.__uaJgWait) await globalThis.__uaJgWait((m) => ctx.log(m)); } catch (_) {}
+    try {
+      if (globalThis.__uaJgWait) await globalThis.__uaJgWait((m) => ctx.log(m));
+    } catch (_) {
+    }
     ctx.log("Submitting the application");
     await humanClick(btn);
     await sleep(500);
@@ -3351,7 +3362,10 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
   }
   async function stopRun() {
     setAbort(true);
-    if (autoRetryTimer) { clearTimeout(autoRetryTimer); autoRetryTimer = void 0; }
+    if (autoRetryTimer) {
+      clearTimeout(autoRetryTimer);
+      autoRetryTimer = void 0;
+    }
     const run = await getRun(tenantHost());
     if (run && !active) {
       run.status = "idle";
@@ -3393,9 +3407,6 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
   };
   var logShown = 0;
   var W = window;
-  function within(p, ms) {
-    return Promise.race([p, new Promise((r) => setTimeout(() => r(null), ms))]);
-  }
   function readMode() {
     try {
       const m = JSON.parse(sessionStorage.getItem(MODE_KEY) || "null");
@@ -3513,10 +3524,6 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
         const site = (login.sites || {})[host2] || {};
         const master = email && password ? { email, password } : null;
         if (site.state === "account" || site.state === "verify") return { cred: master, master };
-        // The built-in flow keeps its own record, per employer (wd1 / wd5 alike).
-        // Unread, the two disagreed: "account already created here — switching to
-        // Sign In", then "No saved account — switching to Create Account", round
-        // and round until the job timed out.
         if (await accountKnown(host2)) return { cred: master, master };
         const page = detectPage();
         if (page === "createAccount") createTried(host2, true);
@@ -3796,22 +3803,18 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     if (/^(yes|i have|i am)/.test(s)) return "yes";
     return "decline";
   }
-  /* [ua] v17.74 — Workday's "County" is required on Irish addresses (ING, Equinix,
-     MSD: LazyApply's 17 Nov log stopped 21 jobs on it). With no county in your
-     profile, the county your Irish town is in: its own name for the cities
-     that share one, Co. Dublin for the Dublin suburbs. Nothing for others. */
-  const IE_SAME_NAME_COUNTIES = ['dublin', 'cork', 'galway', 'limerick', 'waterford', 'kilkenny', 'sligo', 'wexford', 'carlow', 'longford', 'roscommon', 'monaghan', 'cavan', 'kildare', 'wicklow'];
-  const IE_DUBLIN_TOWNS = ['lucan', 'swords', 'tallaght', 'blanchardstown', 'clondalkin', 'dun laoghaire', 'dún laoghaire', 'malahide', 'balbriggan', 'rathfarnham', 'dundrum', 'howth', 'skerries', 'donabate', 'castleknock', 'finglas', 'santry', 'sandyford', 'stillorgan', 'blackrock', 'dalkey', 'killiney', 'portmarnock', 'rush', 'lusk', 'ballyfermot', 'crumlin', 'rathmines', 'ranelagh', 'drumcondra', 'clontarf', 'raheny', 'ballsbridge', 'citywest', 'saggart', 'rathcoole', 'newcastle', 'palmerstown', 'chapelizod', 'glasnevin', 'cabra', 'artane', 'coolock', 'donnybrook', 'terenure', 'templeogue', 'firhouse', 'knocklyon', 'ballinteer', 'leopardstown', 'cherrywood', 'shankill'];
+  var IE_SAME_NAME_COUNTIES = ["dublin", "cork", "galway", "limerick", "waterford", "kilkenny", "sligo", "wexford", "carlow", "longford", "roscommon", "monaghan", "cavan", "kildare", "wicklow"];
+  var IE_DUBLIN_TOWNS = ["lucan", "swords", "tallaght", "blanchardstown", "clondalkin", "dun laoghaire", "dún laoghaire", "malahide", "balbriggan", "rathfarnham", "dundrum", "howth", "skerries", "donabate", "castleknock", "finglas", "santry", "sandyford", "stillorgan", "blackrock", "dalkey", "killiney", "portmarnock", "rush", "lusk", "ballyfermot", "crumlin", "rathmines", "ranelagh", "drumcondra", "clontarf", "raheny", "ballsbridge", "citywest", "saggart", "rathcoole", "newcastle", "palmerstown", "chapelizod", "glasnevin", "cabra", "artane", "coolock", "donnybrook", "terenure", "templeogue", "firhouse", "knocklyon", "ballinteer", "leopardstown", "cherrywood", "shankill"];
   function irishCountyFor(country, ...places) {
-    if (country && !/^(ie|irl|ireland|republic of ireland|éire|eire)$/i.test(String(country).trim())) return '';
+    if (country && !/^(ie|irl|ireland|republic of ireland|éire|eire)$/i.test(String(country).trim())) return "";
     for (const raw of places) {
-      const t = String(raw || '').toLowerCase().replace(/^(co\.?|county)\s+/, '').replace(/[,.]/g, ' ').replace(/\s+/g, ' ').trim();
+      const t = String(raw || "").toLowerCase().replace(/^(co\.?|county)\s+/, "").replace(/[,.]/g, " ").replace(/\s+/g, " ").trim();
       if (!t) continue;
-      const first = t.split(' ').length <= 3 ? t : '';
+      const first = t.split(" ").length <= 3 ? t : "";
       if (IE_SAME_NAME_COUNTIES.includes(first)) return first.charAt(0).toUpperCase() + first.slice(1);
-      if (IE_DUBLIN_TOWNS.includes(first) || /\bdublin \d{1,2}w?\b|^d\d{1,2}w?$/.test(t)) return 'Dublin';
+      if (IE_DUBLIN_TOWNS.includes(first) || /\bdublin \d{1,2}w?\b|^d\d{1,2}w?$/.test(t)) return "Dublin";
     }
-    return '';
+    return "";
   }
   async function buildProfile() {
     const s = await uaProfile();
@@ -3935,37 +3938,31 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
     const base64 = String(r.base64).split(",").pop() || "";
     return { fileName: r.fileName || r.name || "Resume.pdf", mime: r.mimeType || "application/pdf", base64 };
   }
-  /* Your name from your own CV, for when no profile has it. The run kept meeting
-     "Given Name(s) / Family Name is required" (30 times an hour) because the
-     saved profile held only an email. Two sources, which must agree when both
-     speak: the file name ("Maxmilliam_Okafor_CV2026….pdf") and the CV's first
-     lines. A job-title line ("Senior Solutions Architect") is never a name. */
   var NAME_STOP = /^(cv|resume|résumé|curriculum|vitae|final|updated|update|new|copy|latest|draft|version|v\d+|en|eng|english|pdf|docx?)$/i;
   var TITLE_WORD = /\b(engineer|manager|architect|developer|analyst|consultant|director|specialist|senior|lead|officer|scientist|designer|head|vp|president|executive|associate|intern|technician|administrator|coordinator|professional|solutions?|sales|product|data|software|cloud)\b/i;
   function nameFromFile(fileName) {
-    const words = String(fileName || "").replace(/\.[a-z0-9]+$/i, "").split(/[_\-\s.]+/).filter((w) => /^\p{L}[\p{L}'’]+$/u.test(w) && !NAME_STOP.test(w));
+    const words = String(fileName || "").replace(/\.[a-z0-9]+$/i, "").split(/[_\-\s.]+/).filter((w) => new RegExp("^\\p{L}[\\p{L}'’]+$", "u").test(w) && !NAME_STOP.test(w));
     return words.length >= 2 && words.length <= 4 ? words : null;
   }
-  function nameFromText(text) {
-    for (const raw of String(text || "").split(/\n/).map((s) => s.trim()).filter(Boolean).slice(0, 6)) {
+  function nameFromText(text2) {
+    for (const raw of String(text2 || "").split(/\n/).map((s) => s.trim()).filter(Boolean).slice(0, 6)) {
       const line = raw.split(/\s{2,}|\s[|•·]\s/)[0].trim();
       if (/@|\d|resume|curriculum|vitae|\bcv\b/i.test(line) || TITLE_WORD.test(line)) continue;
       const words = line.split(/\s+/);
       if (words.length < 2 || words.length > 4) continue;
-      if (words.every((w) => /^\p{Lu}[\p{L}'’\-.]*$/u.test(w))) return words;
+      if (words.every((w) => new RegExp("^\\p{Lu}[\\p{L}'’\\-.]*$", "u").test(w))) return words;
     }
     return null;
   }
-  function pickCvName(fileName, text) {
-    const f = nameFromFile(fileName), t = nameFromText(text);
-    const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+  function pickCvName(fileName, text2) {
+    const f = nameFromFile(fileName), t = nameFromText(text2);
+    const same2 = (a, b) => a.toLowerCase() === b.toLowerCase();
     let w = null;
-    if (f && t) w = t.some((x) => f.some((y) => same(x, y))) ? t : null;
+    if (f && t) w = t.some((x) => f.some((y) => same2(x, y))) ? t : null;
     else w = t || f;
     if (!w) return null;
     return { firstName: properCase(w[0]), lastName: properCase(w[w.length - 1]) };
   }
-  // The text read is capped (4s) so the first job never waits on it; past that the file name alone decides.
   async function cvName(budget = 4e3) {
     const doc = await savedCv().catch(() => void 0);
     if (!doc) return null;
@@ -3976,8 +3973,8 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       }
       return W.__ohCv ? await W.__ohCv.text(doc.base64, doc.mime) : "";
     })().catch(() => "");
-    const text = await within(read, budget).catch(() => "") || "";
-    return pickCvName(doc.fileName, text);
+    const text2 = await within(read, budget).catch(() => "") || "";
+    return pickCvName(doc.fileName, text2);
   }
   var cvReady = Promise.resolve();
   var cvReading = null;
@@ -4046,7 +4043,11 @@ OPTIONS: ${JSON.stringify(options.slice(0, 150))}`
       ...mode.assist ? { advance: () => false, keepExisting: () => true } : {},
       answer: (label, kind, options) => hostAnswer(label, kind, options, mode),
       knockout: (label) => {
-        try { return typeof W.__uaWdKnockout === "function" ? W.__uaWdKnockout(label) : null; } catch { return null; }
+        try {
+          return typeof W.__uaWdKnockout === "function" ? W.__uaWdKnockout(label) : null;
+        } catch {
+          return null;
+        }
       },
       onPage: (run) => onPage(run),
       beforeExperience: () => within(cvReady, 3e4).then(() => void 0),

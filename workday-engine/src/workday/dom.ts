@@ -25,11 +25,8 @@ export function setAbort(v: boolean) {
 export function checkAbort() {
   if (abortFlag) throw new Aborted();
 }
-
-export const sleep = (ms: number) =>
-  new Promise<void>((r) => setTimeout(r, ms)).then(checkAbort);
-
-export function isVisible(el: Element | null | undefined): el is HTMLElement {
+export const sleep = (ms) => new Promise((r) => globalThis.__uaKeep ? globalThis.__uaKeep.timeout(r, ms) : setTimeout(r, ms)).then(checkAbort);
+export function isVisible(el) {
   if (!el || !(el instanceof HTMLElement)) return false;
   if (el.closest('[aria-hidden="true"]')) return false;
   const r = el.getBoundingClientRect();
@@ -232,3 +229,7 @@ export function bestMatch<T extends HTMLElement>(els: T[], wanted: string, min =
 
 /** Matches "decline to answer" style options for EEO questions, in every supported language. */
 export const DECLINE_RX = DECLINE_I18N;
+
+export function within<T>(p: Promise<T>, ms: number): Promise<T | null> {
+  return Promise.race([p, new Promise<null>((r) => setTimeout(() => r(null), ms))]);
+}

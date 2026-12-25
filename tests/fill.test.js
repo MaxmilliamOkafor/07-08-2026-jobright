@@ -3505,7 +3505,7 @@ console.log('v17.26: Apply Manually, never Autofill with Resume / Use My Last Ap
   const dc = body('isDestructiveControl');
   eq('the click layer refuses both, by id and by label (every click path)', /autofillWithResume\|useMyLastApplication/.test(dc) && /autofill with \(my \)\?\(resume\|cv\)\|use my last application/.test(dc), true);
   const eng = fs.readFileSync(path.join(path.dirname(path.dirname(process.argv[2])), 'workday-engine/src/workday/engine.ts'), 'utf8');
-  eq('your Workday engine presses Apply Manually only', /\/\/ \[ua\] Always "Apply Manually"/.test(eng) && /const btn = byAid\("applyManually"\);/.test(eng) && !/byAid\("autofillWithResume"\)/.test(eng), true);
+  eq('your Workday engine presses Apply Manually only', /\/\/ \[ua\] Always "Apply Manually"/.test(eng) && /const btn = byAid\("applyManually"\) \?\?/.test(eng) && !/byAid\("autofillWithResume"\)/.test(eng), true);
   eq('the built engine has it', /Apply method: Apply Manually/.test(fs.readFileSync(path.join(path.dirname(process.argv[2]), 'ua-wd-engine.js'), 'utf8')) &&
     !/Autofill with Resume \(tailored CV\)/.test(fs.readFileSync(path.join(path.dirname(process.argv[2]), 'ua-wd-engine.js'), 'utf8')), true);
 }
@@ -3832,6 +3832,7 @@ console.log('v17.35: Ashby name / Yes-No buttons / picked location, Lever radios
       const document = { title: 'Research Engineer - Anthropic', querySelector: () => null, querySelectorAll: () => [] };
       const DEFAULTS = { years: '9', why: 'I admire the company culture and the opportunity to make a meaningful impact.', country: 'United Kingdom', cover: 'c', howHeard: 'LinkedIn', salary: '1' };
       ${body('isYesNoLocationQuestion')}
+      const pastJobAnswer = () => null;
       ${src.slice(shapeStart, shapeEnd)}
       Object.assign(exports, { guessValue, pageCompanyName });
     `)(g);
@@ -4041,11 +4042,11 @@ console.log('Workday skills: hard stop at 10, each skill once per page');
 {
   const add = body('wdAddSkills');
   eq('the limit is 10', /const WD_SKILLS_MAX = 10;/.test(src), true);
-  eq('a box already holding 10 is left alone', /if \(wdSelected\(skills\)\.length >= WD_SKILLS_MAX\) return 0;/.test(add), true);
-  eq('it stops mid-list once the box reaches 10', /if \(wdSelected\(skills\)\.length >= WD_SKILLS_MAX\) break;/.test(add), true);
+  eq('a box already holding 10 is left alone', /if \(wdSelected\(skills\)\.length >= max\) return 0;/.test(add) && /const max = wdSkillLimit\(skills\);/.test(add) && /Math\.min\(\+m\[1\], WD_SKILLS_MAX\) : WD_SKILLS_MAX/.test(src), true);
+  eq('it stops mid-list once the box reaches 10', /if \(wdSelected\(skills\)\.length >= max\) break;/.test(add), true);
   eq('each skill is tried once per page, whatever calls it', /_wdSkillsTried\.has\(key\)/.test(add) && /_wdSkillsTried\.add\(key\)/.test(add), true);
   const steps = fs.readFileSync(path.resolve(__dirname, '../workday-engine/src/workday/steps.ts'), 'utf8');
-  eq('the Workday engine stops at 10 too, once per page', /Math\.min\(10, ctx\.settings\.maxSkills \|\| 10\)/.test(steps) && /skillsTried\.has\(key\)/.test(steps), true);
+  eq('the Workday engine stops at 10 too, once per page', /Math\.min\(10, ctx\.settings\.maxSkills \|\| 10, skillLimit\(/.test(steps) && /skillsTried\.has\(key\)/.test(steps), true);
 }
 
 /* ── v17.48: Workday in one click — every step, every question ───────────── */
@@ -4086,6 +4087,7 @@ console.log('v17.48: Workday one click — walks every step, SpeedyApply without
     const wdYesNo = () => '', wdProfileYears = () => 9, scoreExperienceRange = () => 0, profileTargetFor = () => '';
     let ANSWER = '';
     const guessFieldValue = () => ANSWER;
+    const liveChoice = () => '';
     ${body('wdChooseOption')}
     exports.pick = (label, options, ans) => { ANSWER = ans; return wdChooseOption(label, options, {}); };`)(m);
   const opts = ['2 Weeks', '1 Month', '2 Months', 'More than 3 Months', 'Available Immediately'];
@@ -4190,7 +4192,7 @@ console.log('v17.51: "Application Submitted" ends the job and opens the next one
   eq('…but a real answer is not', ['Male', 'Yes, I am a veteran', 'I am not a protected veteran'].some((t) => dec.test(t)), false);
   eq('GSK / CareSource: a late Save and Continue is waited for (8s), and found outside the footer too',
     /const btn = nextButton\(\) \?\? await waitFor\(nextButton, 8e3, 250\)\.catch\(\(\) => null\);/.test(eng) && /qa\("button, \[role='button'\]"\)\.find\(\(b\) => isVisible\(b\) && !b\.disabled && !b\.closest\('\[id\^="ua-"\], plasmo-csui'\) && NEXT_TEXT_RX\.test\(text\(b\)\)\)/.test(eng), true);
-  eq('JLL: "How did you hear" also tries Company Website / Career Site / Other', /\[\["Company Website", "Other"\], true\]/.test(eng) && /"Careers Website", "Other"\]\) if \(await selectDropdown/.test(eng), true);
+  eq('JLL: "How did you hear" also tries Company Website / Career Site / Other', /\[\["Company Website", "Other"\], true\]/.test(eng) && /"Careers Website", "Other"\]\) \{\s*const hit = listed/.test(eng), true);
   eq('no first / last name in any profile → said plainly, not "Given Name(s) is required" later', /Your profile has no \$\{what\} — add it in the extension's Profile/.test(eng), true);
 }
 
@@ -4218,7 +4220,7 @@ console.log('v17.54: name from your CV');
 {
   const eng = fs.readFileSync(path.join(path.dirname(process.argv[2]), 'ua-wd-engine.js'), 'utf8');
   const pc = eng.slice(eng.indexOf('  function properCase('), eng.indexOf('  async function buildProfile('));
-  const nm = eng.slice(eng.indexOf('  var NAME_STOP = '), eng.indexOf('  // The text read is capped'));
+  const nm = eng.slice(eng.indexOf('  var NAME_STOP = '), eng.indexOf('  async function', eng.indexOf('  function pickCvName(')));
   const pick = new Function(pc + nm + '\nreturn pickCvName;')();
   const f = 'Maxmilliam_Okafor_CV20260825153251.pdf';
   eq('the CV file name alone gives the name', JSON.stringify(pick(f, '')), JSON.stringify({ firstName: 'Maxmilliam', lastName: 'Okafor' }));
@@ -4250,7 +4252,7 @@ console.log('v17.55: uploads, unknown pages, sign-in, Apply loops, degree');
   eq('stuck posting → its Apply Manually address', manualApplyUrl('https://msd.wd5.myworkdayjobs.com/en-US/SearchJobs/job/Data-Specialist_R424115-1?source=x'), 'https://msd.wd5.myworkdayjobs.com/en-US/SearchJobs/job/Data-Specialist_R424115-1/apply/applyManually');
   eq('…from inside the application too', manualApplyUrl('https://x.wd1.myworkdayjobs.com/en-US/C/job/Eng_R1/apply/autofillWithResume'), 'https://x.wd1.myworkdayjobs.com/en-US/C/job/Eng_R1/apply/applyManually');
   eq('…and nothing for a page that is not a job', manualApplyUrl('https://x.wd1.myworkdayjobs.com/en-US/C/login'), '');
-  const dflt = eng.slice(eng.indexOf('      default: {\n        // 22 jobs'), eng.indexOf('  var APPLY_MANUALLY_RX'));
+  const dflt = eng.slice(eng.lastIndexOf('      default: {\n', eng.indexOf('  function manualApplyUrl(')), eng.indexOf('  function manualApplyUrl('));
   eq('unknown page: Apply Manually / Use My Last Application first, Apply on a posting, then the address once, then you — never before ~12 tries',
     /APPLY_MANUALLY_RX\) \?\? byAid\("useLastApplication"\)/.test(dflt) && /ctx\.run\.attempts <= 3/.test(dflt) && /ctx\.run\.attempts === 8/.test(dflt) && /sessionStorage\.getItem\(k\)/.test(dflt) && /ctx\.run\.attempts > 12\) throw new NeedsHuman/.test(dflt), true);
   const AM = new Function(eng.slice(eng.indexOf('  var APPLY_MANUALLY_RX'), eng.indexOf('\n', eng.indexOf('  var APPLY_MANUALLY_RX'))) + '\nreturn APPLY_MANUALLY_RX;')();
@@ -4261,7 +4263,7 @@ console.log('v17.55: uploads, unknown pages, sign-in, Apply loops, degree');
   eq('Sign In / Create Account pressed through its click_filter cover, waited for up to 5s', /\?\? coveredSubmit\(key2, label\);/.test(eng) && /await waitFor\(find, 5e3, 250\)/.test(eng), true);
   eq('a checkbox that did not tick is tried via its label and wrapper', /for \(const el of \[box, label, box\.closest\("label"\), box\.parentElement\]\)/.test(eng), true);
   eq('My Information: fields waited for before filling; an AI answer capped at 20s',
-    /async function fillAndNext\(ctx, handler\) \{[\s\S]{0,200}await waitFor\(\(\) => qa\('\[data-automation-id\^="formField-"\]'\)\.some\(isVisible\), 1e4, 250\)/.test(eng) && /type: "wd:llm", system, prompt, json: true, maxTokens: 600 \}\), 2e4\)/.test(eng), true);
+    /async function fillAndNext\(ctx, handler\) \{[\s\S]{0,200}await waitFor\(\(\) => qa\('\[data-automation-id\^="formField-"\][^\n]*, 2e4, 250\)/.test(eng) && /type: "wd:llm", system, prompt, json: true, maxTokens: 600 \}\), 2e4\)/.test(eng), true);
   // Built-in flow: Workday's own "file accepted" rows; Apply that is not Apply.
   eq('the built-in uploader sees Workday\'s file-upload-successful row (Workday empties the input)', /\[data-automation-id="file-upload-successful"\],\[data-automation-id="file-upload-item"\]/.test(src), true);
   const notRe = new Function(src.slice(src.indexOf('  const APPLY_NOT_RE'), src.indexOf('\n', src.indexOf('  const APPLY_NOT_RE'))) + '\nreturn APPLY_NOT_RE;')();
