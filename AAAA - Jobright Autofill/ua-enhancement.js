@@ -1188,6 +1188,7 @@
   // visa choices typed on OptimHire were kept as answers for every later form (27 Dec 2026).
   function learningAllowed() {
     if (/(^|\.)(optimhire|lazyapply)\.com$/i.test(location.hostname || '')) return false;
+    if (isJobright() && /^\/jobs\/(profile|resume)/i.test(location.pathname || '')) return false;
     try { if (isJobright() || (window.__uaIsEligiblePage && window.__uaIsEligiblePage())) return true; } catch (_) {}
     try { return document.documentElement.getAttribute('data-ua-auto') === '1'; } catch (_) { return false; }
   }

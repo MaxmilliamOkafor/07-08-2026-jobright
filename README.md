@@ -5702,6 +5702,11 @@ On 1.28.0, these pass:
 - the leave-page test, 11/11;
 - the DOM units, 26/26, 4/4, 2/2 and 14/14.
 
+## v17.99 — Nor are edits on your Jobright profile (27 Dec 2026)
+
+- Changing a company name at jobright.ai/jobs/profile taught "Company" for every later form. It no longer does.
+- Test `tests/v1798.test.js` (8/8; v17.98 fails 1).
+
 ## v17.98 — Your own profile edits are not answers (27 Dec 2026)
 
 - `optimhire.com` was read as the "Hire" application system, so typing in your OptimHire profile
