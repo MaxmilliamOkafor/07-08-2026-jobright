@@ -5702,6 +5702,14 @@ On 1.28.0, these pass:
 - the leave-page test, 11/11;
 - the DOM units, 26/26, 4/4, 2/2 and 14/14.
 
+## v17.97 — Only a CV you chose yourself is kept as yours (27 Dec 2026)
+
+Another extension that fills every upload box on a page (Job Genie) also filled
+the panel's own "Upload Resume" box. Each job's tailored CV was saved as one of
+your CVs and made the active one, so the next form could get a CV written for
+another job, with wording you had since corrected. The panel now keeps a file
+only when you choose it yourself. Job Genie 3.13.123 no longer fills that box.
+
 ## v17.96 — Employer names and wording, from Job Genie (25 Dec 2026)
 
 From Job Genie 3.13.104 to 3.13.106. The rest of that update is Job Genie's own CV and letter tailoring, which it does

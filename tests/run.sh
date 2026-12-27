@@ -146,6 +146,9 @@ node tests/v1795.test.js "$EXT" || fails=$((fails + 1))
 step "Names and wording in the text written into forms (v17.96)"
 node tests/v1796.test.js "$EXT" || fails=$((fails + 1))
 
+step "Only a CV you chose yourself is kept as yours (v17.97)"
+node tests/v1797.test.js "$EXT" || fails=$((fails + 1))
+
 step "Queue engine (service worker)"
 node tests/orchestrator.test.js "$EXT/ua-orchestrator.js" || fails=$((fails + 1))
 

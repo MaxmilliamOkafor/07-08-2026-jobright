@@ -16620,6 +16620,11 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
       document.getElementById('ua-resume-file')?.click();
     });
     document.getElementById('ua-resume-file')?.addEventListener('change', async e => {
+      // Only a file you chose yourself. Another extension that fills every upload
+      // box on the page (Job Genie, seen 27 Dec 2026) put the CV of each job here:
+      // 38 of them were kept as your CVs, and the last one — written for another
+      // job, with old wording — was the one attached and read for the next forms.
+      if (!e.isTrusted) { try { e.target.value = ''; } catch (_) {} return; }
       const file = e.target.files[0];
       if (!file) return;
       await addResume(file);
