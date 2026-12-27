@@ -838,7 +838,7 @@
     { n: 'Vincere', p: /vincere\.io/i }, { n: 'Crelate', p: /crelate\.com/i },
     { n: 'Tracker', p: /tracker-rms\.com/i }, { n: 'Recooty', p: /recooty\.com/i },
     { n: 'TalentAdore', p: /talentadore\.com/i }, { n: 'Betterteam', p: /betterteam\.com/i },
-    { n: 'Hire', p: /hire\.com/i }, { n: 'SmashFly', p: /smashfly\.com/i },
+    { n: 'Hire', p: /(^|\/\/|\.)hire\.com/i }, { n: 'SmashFly', p: /smashfly\.com/i },
     { n: 'HRCloud', p: /hrcloud\.com/i }, { n: 'Eddy', p: /eddy\.com.*careers/i },
     { n: 'Paycor', p: /paycor\.com.*recruiting/i }, { n: 'PeopleFluent', p: /peoplefluent\.com/i },
     { n: 'SilkRoad', p: /silkroad\.com/i }, { n: 'Kenexa', p: /kenexa\.com/i },
@@ -1184,7 +1184,10 @@
     return sum % 10 === 0;
   }
   // Answers are learned from job applications (and this extension's own runs), not from every site.
+  // Editing your own profile on a job service is not answering an employer: company names, dates and
+  // visa choices typed on OptimHire were kept as answers for every later form (27 Dec 2026).
   function learningAllowed() {
+    if (/(^|\.)(optimhire|lazyapply)\.com$/i.test(location.hostname || '')) return false;
     try { if (isJobright() || (window.__uaIsEligiblePage && window.__uaIsEligiblePage())) return true; } catch (_) {}
     try { return document.documentElement.getAttribute('data-ua-auto') === '1'; } catch (_) { return false; }
   }

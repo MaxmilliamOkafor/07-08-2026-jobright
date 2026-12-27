@@ -5702,6 +5702,13 @@ On 1.28.0, these pass:
 - the leave-page test, 11/11;
 - the DOM units, 26/26, 4/4, 2/2 and 14/14.
 
+## v17.98 — Your own profile edits are not answers (27 Dec 2026)
+
+- `optimhire.com` was read as the "Hire" application system, so typing in your OptimHire profile
+  taught Jobright "Company name", "Date from" and "Authorization type" for every later form.
+- Nothing is learned on OptimHire or LazyApply; real application forms still teach it.
+- Test `tests/v1798.test.js` (6/6; the previous version fails 3).
+
 ## v17.97 — Only a CV you chose yourself is kept as yours (27 Dec 2026)
 
 Another extension that fills every upload box on a page (Job Genie) also filled
