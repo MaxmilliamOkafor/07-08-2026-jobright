@@ -5702,6 +5702,11 @@ On 1.28.0, these pass:
 - the leave-page test, 11/11;
 - the DOM units, 26/26, 4/4, 2/2 and 14/14.
 
+## v18.00 — Jobright's Resume and Jobs pages show again (27 Dec 2026)
+
+- An "Upgrade" button on jobright.ai had the whole page hidden with it. Only the button is hidden now.
+- Test `tests/v18000.test.js` (5/5; v17.99 fails 3).
+
 ## v17.99 — Nor are edits on your Jobright profile (27 Dec 2026)
 
 - Changing a company name at jobright.ai/jobs/profile taught "Company" for every later form. It no longer does.

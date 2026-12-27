@@ -22136,7 +22136,14 @@ a[href*="/checkout" i],
   // Walk up to N ancestors looking for a reasonable wrapper to remove —
   // we don't want to delete the entire sidebar, so cap depth and skip
   // elements that contain primary buttons we want to keep.
+  /* On jobright.ai's own pages only the upgrade button or line itself is hidden, never the
+     box around it: "Upgrade now to see new report" on the Resume page climbed to the whole
+     list of saved CVs, and /jobs/resume and /jobs/recommend were left blank (27 Dec 2026). */
+  function onJobrightsOwnPage(el) {
+    try { return /(^|\.)jobright(-internal)?\.(ai|com)$/i.test(location.hostname) && el.getRootNode() === document; } catch (_) { return false; }
+  }
   function findKillTarget(el, hard) {
+    if (onJobrightsOwnPage(el)) return (el.closest && el.closest('button,a,[role="button"]')) || el;
     const KEEP_RE = /(your\s+autofill\s+information|upload\s+resume|tailor\s+resume|match\s+score|completion|add\s+this\s+job)/i;
     let cur = el; let best = el;
     const limit = hard ? 8 : 6;
@@ -22208,6 +22215,7 @@ a[href*="/checkout" i],
         const txt = (el.textContent || '').trim();
         if (!txt || txt.length > 200) continue;
         if (HARD_KILL_PHRASES.some(re => re.test(txt))) {
+          if (el.children.length && onJobrightsOwnPage(el)) continue;
           // Don't kill if this element ALSO wraps a clearly-different
           // control (the whole sidebar contains "Upgrade to Turbo" too).
           if (/(your\s+autofill\s+information|upload\s+resume|tailor\s+resume|match\s+score|completion|add\s+this\s+job|submit\s+application)/i.test(txt)) continue;
