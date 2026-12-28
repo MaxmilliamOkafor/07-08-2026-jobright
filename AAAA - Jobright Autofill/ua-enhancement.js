@@ -1301,13 +1301,14 @@
       website: str(pi.personal_site_link || pi.personal_site),
     };
     /* v18.02 — "Are you a US citizen?" was left open: your Jobright account says
-       which countries you are a citizen of, and nothing here read it. Ireland and
-       the US are the two you confirmed (28 Dec 2026); another one ticked there
-       (the UK) is not claimed on a form. */
+       which countries you are a citizen of, and nothing here read it. Ireland, the
+       US and (v18.04) the UK are the ones you confirmed (28 Dec 2026); any other
+       one ticked there is not claimed on a form. */
     const own = (((e.employmentInfo || {}).workAuthorizations) || []).filter((w) => w && /^yes$/i.test(str(w.citizenship))).map((w) => countryName(str(w.country)));
-    const cits = ['Ireland', 'United States'].filter((c) => own.includes(c));
+    const cits = ['Ireland', 'United States', 'United Kingdom'].filter((c) => own.includes(c));
     if (cits[0]) out.nationality = cits[0];
     if (cits[1]) out.second_nationality = cits[1];
+    if (cits[2]) out.third_nationality = cits[2];
     const work = (Array.isArray(e.workExperience) ? e.workExperience : []).map((w) => ({
       // v18.02: this copy of your account can be old and still say "Meta"; the CV names them in full.
       title: str(w.job_title), company: ({ meta: 'Meta Platforms Inc', accenture: 'Accenture plc', citi: 'Citigroup Inc' })[str(w.organization).toLowerCase()] || str(w.organization), location: str(w.location),
@@ -3165,7 +3166,7 @@
     return null;
   }
   function claimNations(p) {
-    return [p.nationality, p.citizenship, p.second_nationality, p.nationality2, p.second_citizenship].map(claimCountry).filter(Boolean);
+    return [p.nationality, p.citizenship, p.second_nationality, p.nationality2, p.second_citizenship, p.third_nationality].map(claimCountry).filter(Boolean);
   }
   function claimEvidence(p) {
     return claimText([p.skills, p.certifications, p.certs, p.summary, p.current_title, profileRoles(p).map((r) => [r.title, r.description])]).toLowerCase();
