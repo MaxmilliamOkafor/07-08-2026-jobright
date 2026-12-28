@@ -155,6 +155,9 @@ node tests/v1798.test.js "$EXT" || fails=$((fails + 1))
 step "Jobright's own pages are not hidden with their upgrade buttons (v18.00)"
 node tests/v18000.test.js "$EXT" || fails=$((fails + 1))
 
+step "The phone keeps its country, every required question counts, Job Genie's CV wins (v18.01)"
+node tests/v18001.test.js "$EXT" || fails=$((fails + 1))
+
 step "Queue engine (service worker)"
 node tests/orchestrator.test.js "$EXT/ua-orchestrator.js" || fails=$((fails + 1))
 

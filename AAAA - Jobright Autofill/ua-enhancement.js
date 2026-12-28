@@ -1272,6 +1272,14 @@
      Phone". It is the bottom layer: anything you set here, or OptimHire holds,
      wins; it only fills what would otherwise be blank. */
   const JR_SNAPSHOT_KEY = 'AUTOFILL_INFO_SNAPSHOT';
+  /* v18.01 — Jobright stores your country as "IE". Lists hold names, and "ie" was
+     found inside "L-IE-chtenstein": the phone's country went to +423. */
+  function countryName(c) {
+    const t = String(c == null ? '' : c).trim();
+    if (!/^[a-z]{2}$/i.test(t)) return t;
+    const iso = /^uk$/i.test(t) ? 'GB' : t.toUpperCase();
+    try { const n = new Intl.DisplayNames(['en'], { type: 'region' }).of(iso); return n && n !== iso ? n : t; } catch (_) { return t; }
+  }
   function profileFromJobright(raw) {
     let e = raw;
     if (typeof e === 'string') { try { e = JSON.parse(e); } catch (_) { return {}; } }
@@ -1283,7 +1291,7 @@
       first_name: str(pi.firstName), middle_name: str(pi.middleName), last_name: str(pi.lastName),
       preferred_name: str(pi.preferredFirstName), email: str(pi.email), phone: str(pi.phone_number),
       phoneCountryCode: cc ? '+' + cc : '',
-      city: str(loc.city), state: str(loc.state || e.state), country: str(loc.country), county: str(loc.county),
+      city: str(loc.city), state: str(loc.state || e.state), country: countryName(str(loc.country)), county: str(loc.county),
       postal_code: str(loc.postCode),
       // "21 Mount Andrew Crescent\nLucan": a one-line box cannot hold the line
       // break, so the first line is Address Line 1 and the rest Address Line 2.
@@ -1373,6 +1381,7 @@
       p = mergeProfiles(profileFromJobright(ohData[JR_SNAPSHOT_KEY]), ud, cd, p);
       p.years = ownYears;
     } catch (_) { }
+    try { if (p.country) p.country = countryName(p.country); } catch (_) {}
     try {
       if (!String(p.county || '').trim() && !String(p.state || '').trim()) {
         const c = irishCountyFor(p.country || DEFAULTS.country, p.city, p.address_line_2);
@@ -2349,6 +2358,7 @@
     // question before — their answer must beat any generic guess) → built-in guesses →
     // fuzzy learned match as the last resort (kept last to avoid contamination).
     const questionText = el ? getFullQuestionText(el) : label;
+    if (FUTURE_JOBS_RE.test(String(label || '')) && !isManualAnswer(label, el)) return 'No';
     {
       const pol = knockoutPolicy(questionText || label, p) || (questionText !== label ? knockoutPolicy(label, p) : '');
       if (pol && !isManualAnswer(label, el)) {
@@ -3271,8 +3281,12 @@
   // Smart Yes/No determination based on question context
   // 'yes' | 'no' | 'eeo' | '' — '' means nothing settles it: never answered with a guess.
   const SMS_OPTIN_RE = /\b(may|can|could) we (text|sms|send (you )?(a )?(text|sms))|\b(text|sms)\s*(message|messaging|alert|update|notification)s?\b[^?.]{0,80}\b(consent|opt.?in|receive|agree|permission|authori[sz]e)|\b(consent|opt.?in|agree|permission|authori[sz]e)\b[^?.]{0,80}(\b(text|sms)\s*(message|messaging|alert|update|notification)s?\b|\bsms\b|\btext (me|you)\b)|\b(join|subscribe to)\b[^?.]{0,40}\b(talent (community|network|pool)|newsletter|mailing list)|\bmarketing (communications?|emails?|messages?)\b/;
+  /* v18.01 — "Please email me about future job openings" (Yes / No, required on
+     Fin): a mailing choice, not your address. No, as Job Genie answers it. */
+  const FUTURE_JOBS_RE = /\b(?:e-?mail|contact|notify|inform|update) me\b.{0,30}\b(?:future|other|new|upcoming|similar)\b.{0,20}\b(?:jobs?|openings?|opportunit\w*|roles?|positions?|vacanc\w*)|\b(?:join|add me to) (?:our|the) talent (?:community|pool|network)\b/i;
   function determineYesNo(questionText) {
     const q = questionText.toLowerCase();
+    if (FUTURE_JOBS_RE.test(q)) return 'no';
     // Your fixed knockout answers first (AWS certification, years thresholds).
     { const pol = knockoutPolicy(q, _policyProfile); if (pol === 'yes' || pol === 'no') return pol; }
     /* v17.68 — your answer (14 Nov 2026): "Are you currently interviewing or
@@ -4085,6 +4099,9 @@
       .filter(el => isVisible(el) && isLocationField(el) && !el.matches('input.location-input[name="location"]'));
     let committed = 0;
     for (const inp of inputs) {
+      /* v18.01 — a list that already shows its pick is answered. Its search box is
+         always empty, so "Current Location: Ireland" was reopened on every pass. */
+      if (isSelectSearchBox(inp) && hasFieldValue(inp)) continue;
       // Skip fields the site already accepts (value present AND no nearby validation error).
       const container = inp.closest('.form-group,.field,[class*="field"],[class*="Field"],li,div');
       const hasError = container && /please enter|required|invalid|enter your/i.test(container.textContent || '')
@@ -4129,6 +4146,7 @@
        work in Belgium without visa sponsorship?" was answered No and the employer
        read it as "not allowed to work in Belgium". */
     // Before the work-authorisation rule: "citizen … or permanent resident of Cuba…" is not a right-to-work question.
+    if (FUTURE_JOBS_RE.test(q)) return 'no';
     { const ac = additionalCitizenshipAnswer(q); if (ac) return ac; }
     { const li = locatedInAnswer(q); if (li) return li; }
     { const ko = packKnockoutNo(q); if (ko) return ko; }
@@ -5866,8 +5884,20 @@
   }
   // Is a file already attached? Checked before touching anything, so we never
   // re-upload over a good attachment (and never reach a remove button).
+  /* v18.01 — a file the form refused is not attached. A CV put in before Greenhouse
+     had loaded its uploader stayed in the box under "Resume/CV is required. Cannot
+     read properties of undefined (reading 'uploadFile')" and read as attached. */
+  function uploadRefused(inp) {
+    try {
+      const box = inp.closest('.file-upload,[role="group"],fieldset,.field,.field-wrapper');
+      if (!box || !inp.files || !inp.files.length || box.querySelectorAll('input[type="file"]').length > 1) return false;
+      if (String(box.textContent || '').includes(inp.files[0].name)) return false;
+      const said = [...box.querySelectorAll('[role="alert"],[id$="-error"],[class*="--error"],.field-error,.error-message')].filter((e) => !/label/i.test(e.className || '')).map((e) => e.textContent || '').join(' ');
+      return /is required|cannot read|undefined|try again|failed|went wrong|could ?n.t (be )?upload/i.test(said);
+    } catch (_) { return false; }
+  }
   function resumeAlreadyAttached() {
-    for (const inp of resumeFileInputs()) if (inp.files && inp.files.length) return true;
+    for (const inp of resumeFileInputs()) if (inp.files && inp.files.length && !uploadRefused(inp)) return true;
     // The ATS usually renders the accepted file as a chip / filename row.
     // Workday's are file-upload-successful / file-upload-item — and it empties the
     // input once it has the file, so without these a good upload read as failed.
@@ -6148,8 +6178,27 @@
     } catch (_) { return false; }
   }
 
+  /* v18.01 — Job Genie is making this job's CV: it goes in the box, not the saved
+     one. If it is still empty when Job Genie is done, the saved CV goes in below. */
+  async function letJobGenieAttachFirst() {
+    if (!resumeAlreadyAttached() && resumeFileInputs().length && jobGenieTailoring()) {
+      LOG('Job Genie is tailoring the CV for this job: waiting for it instead of attaching the saved one');
+      const t0 = Date.now();
+      await waitForJobGenie();                                   // counts as waiting, not as this job's time
+      while (jobGenieTailoring() && !resumeAlreadyAttached() && Date.now() - t0 < JG_WAIT_MAX_MS) await sleep(500);   // another pass is already waiting
+      for (let i = 0; i < 12 && !resumeAlreadyAttached(); i++) { if (resumeUploadInFlight()) await waitForResumeUpload(20000); await sleep(500); }
+    }
+  }
   async function attachResume__impl() {
     if (resumeUploadInFlight()) { await waitForResumeUpload(20000); }
+    await letJobGenieAttachFirst();
+    // v18.01: the file already in the box, refused earlier, is offered again before any other.
+    for (const inp of resumeFileInputs()) {
+      if (!uploadRefused(inp)) continue;
+      LOG('The form refused the CV in the box: sending it again');
+      fireOnHostChain(inp, ['input', 'change']);
+      await sleep(800); await waitForResumeUpload(20000);
+    }
     if (resumeAlreadyAttached()) { LOG('CV already attached — leaving it alone'); return 'already'; }
     if (cvUploadedHereRecently() && !cvRequiredErrorShowing()) {
       LOG('CV was uploaded on this page already and the ATS reloaded around it — not uploading again');
@@ -6482,7 +6531,8 @@
     }
     if (!pick && want) {
       pick = real.find(o => norm(comboText(o)) === want)
-        || real.find(o => norm(comboText(o)).includes(want))
+        // v18.01: two or three letters count only as a word of their own ("ie" is not in "Liechtenstein").
+        || real.find(o => { const t = norm(comboText(o)); return want.length > 3 ? t.includes(want) : t.split(/[^a-z0-9+#]+/).includes(want); })
         || real.find(o => want.includes(norm(comboText(o))) && norm(comboText(o)).length > 2);
       if (!pick) {
         /* Word overlap, as a last resort before the category fallbacks. Bounded
@@ -7479,7 +7529,8 @@
     await sleep(500); // Let frameworks settle after initial fill
     let verified = 0, refilled = 0;
     const verifyInputs = deepAll('input:not([type=hidden]):not([type=file]):not([type=submit]):not([type=button]),textarea')
-      .filter(el => isVisible(el) && !el.value?.trim());
+      // v18.01: nor a list's search box — text typed there is not an answer (see isSelectSearchBox).
+      .filter(el => isVisible(el) && !el.value?.trim() && !isSelectSearchBox(el));
     for (const inp of verifyInputs) {
       const lbl = getLabel(inp);
       if (!lbl) continue;
@@ -8597,7 +8648,9 @@
       const l = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim().slice(0, 80) || '(unlabelled)';
       if (!seen.has(l)) { seen.add(l); missingLabels.push(l); }
     }
-    const total = required.length;
+    // v18.01: lists drawn by the page count too, answered or not (see getMissingRequired).
+    const lists = deepAll(RS_CONTROL_SEL, 200).filter((c) => { const i = isVisible(c) && c.querySelector('input:not([type=hidden])'); return i && !required.includes(i) && isFieldRequired(i); });
+    const total = Math.max(required.length + lists.length, missing.length);
     const done = Math.max(0, total - missing.length);
     return { total, done, missing: missing.length, missingLabels, pct: total ? Math.round(done / total * 100) : 100 };
   }
@@ -8752,6 +8805,19 @@
       const lbl = getLabel(el) || el.name || el.id || 'Required field';
       if (!missing.includes(lbl)) { missing.push(lbl); _missingEls.set(lbl, el); }
     }
+    /* v18.01 — a list drawn by the page (Greenhouse) with nothing picked. Its search
+       box is a sliver the pass above can miss: the report said 5/5, 100%, with a
+       required question open. */
+    try {
+      for (const ctrl of deepAll(RS_CONTROL_SEL, 200).filter(isVisible)) {
+        const inp = ctrl.querySelector('input:not([type=hidden])');
+        if (!inp || reactSelectHasValue(ctrl)) continue;
+        const lbl = String(comboQuestion(ctrl) || '').replace(/\s+/g, ' ').trim();
+        if (!lbl || !(inp.required || inp.getAttribute('aria-required') === 'true' || /\*\s*$/.test(lbl))) continue;
+        if (missing.some((m) => String(m).replace(/\s+/g, ' ').trim() === lbl)) continue;
+        missing.push(lbl); _missingEls.set(lbl, inp);
+      }
+    } catch (_) {}
     // Web-component questions (Spark spl-radio, Oracle oj-radioset, Material,
     // role="radio"/role="checkbox" widgets) are not <input>s, so none of the above
     // saw them. An unanswered one still blocks the step — and being invisible here

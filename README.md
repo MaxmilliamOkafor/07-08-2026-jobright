@@ -5702,6 +5702,18 @@ On 1.28.0, these pass:
 - the leave-page test, 11/11;
 - the DOM units, 26/26, 4/4, 2/2 and 14/14.
 
+## v18.01 — Phone country, future-jobs question, Job Genie's CV (28 Dec 2026)
+
+Found on a live Greenhouse form with Submit blocked.
+
+- The phone's country could change from +353 to +423: Jobright stores "IE", which was found inside "Liechtenstein". Country codes are now turned into names, and two or three letters match only as a word of their own.
+- "Please email me about future job openings" (required) was left open. Now No, as in Job Genie.
+- Lists drawn by the page count in the required-questions report. It said 100% with one open.
+- An answered "Current Location" list is no longer reopened on every pass.
+- While Job Genie is making this job's CV, Jobright waits for it. The saved CV goes in only if Job Genie attaches none.
+- A CV the form refused (put in before its uploader had loaded) no longer reads as attached; it is sent again.
+- Test `tests/v18001.test.js` (19/19; v18.00 fails 11).
+
 ## v18.00 — Jobright's Resume and Jobs pages show again (27 Dec 2026)
 
 - An "Upgrade" button on jobright.ai had the whole page hidden with it. Only the button is hidden now.

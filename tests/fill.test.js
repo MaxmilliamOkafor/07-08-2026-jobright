@@ -3404,7 +3404,7 @@ console.log('v17.23: knockout answers — years 7, AWS certified Yes, everywhere
   eq('"AWS Certification ID" is not a yes/no', P('AWS Certification ID'), '');
   eq('an unrelated question has no fixed answer', P('Are you willing to relocate?'), '');
 
-  const gfv = body('guessFieldValueRaw') + body('guessFieldValue');
+  const gfv = 'const FUTURE_JOBS_RE = /^future-jobs$/;' + body('guessFieldValueRaw') + body('guessFieldValue');
   eq('every filler that guesses goes through the rule first (your manual answer still wins)', /knockoutPolicy\(questionText \|\| label, p\)/.test(gfv) && /!isManualAnswer\(label, el\)/.test(gfv), true);
   eq('the yes/no decider follows it', /knockoutPolicy\(q, _policyProfile\); if \(pol === 'yes' \|\| pol === 'no'\) return pol;/.test(body('determineYesNo')), true);
   eq('a saved or learned answer that disagrees is ignored', /your fixed answer to this question is/.test(body('safeKnockoutAnswer')), true);
@@ -3654,7 +3654,7 @@ console.log('v17.30: names and phone from Jobright\'s profile; "I have a preferr
 {
   const gc = (n) => src.match(new RegExp('\n  const ' + n + ' = [\\s\\S]*?;\n'))[0];
   const m = {};
-  new Function('exports', `${body('profileFromJobright')}${body('mergeProfiles')}${gc('WD_PREFERRED_NAME_RE')}
+  new Function('exports', `${body('countryName')}${body('profileFromJobright')}${body('mergeProfiles')}${gc('WD_PREFERRED_NAME_RE')}
     Object.assign(exports, { profileFromJobright, mergeProfiles, WD_PREFERRED_NAME_RE });`)(m);
   const snap = JSON.stringify({   // Jobright stores it through @plasmohq/storage: a JSON string
     personalInfo: { firstName: 'Maxmilliam', lastName: 'Okafor', preferredFirstName: '', email: 'max@example.com', phone_number: '+1 512 555 0100', linkedin_link: 'https://linkedin.com/in/max' },
@@ -3736,7 +3736,7 @@ console.log('v17.31: Jobright stays out of our Workday jobs; engine resumes; sig
   eq('"Phone Extension" no longer gets the phone number', /ext\(ension\)\?\\b\|durchwahl/.test(ans), true);
   // Address with a line break.
   const m = {};
-  new Function('exports', `${body('profileFromJobright')} exports.f = profileFromJobright;`)(m);
+  new Function('exports', `${body('countryName')}${body('profileFromJobright')} exports.f = profileFromJobright;`)(m);
   const a = m.f({ personalInfo: { firstName: 'M' }, addressLine: '21 Mount Andrew Crescent\nLucan' });
   eq('"21 Mount Andrew Crescent⏎Lucan" → line 1 + line 2', `${a.address} | ${a.address_line_2}`, '21 Mount Andrew Crescent | Lucan');
   eq('the engine splits it the same way', /line1: pick\(s, "address", "address_line_1", "address1", "street"\)\.split\(/.test(eng), true);
@@ -3773,7 +3773,7 @@ console.log('v17.31: Jobright stays out of our Workday jobs; engine resumes; sig
 console.log('v17.32: Workday adds a Work Experience per role from Jobright\'s profile (Accenture, Citi, …)');
 {
   const m = {};
-  new Function('exports', `${body('profileFromJobright')}${body('wdParseYM')}${body('wdWorkEntries')} Object.assign(exports, { profileFromJobright, wdWorkEntries });`)(m);
+  new Function('exports', `${body('countryName')}${body('profileFromJobright')}${body('wdParseYM')}${body('wdWorkEntries')} Object.assign(exports, { profileFromJobright, wdWorkEntries });`)(m);
   const jr = m.profileFromJobright({ personalInfo: { firstName: 'M' }, workExperience: [
     { job_title: 'Senior Software Engineer', organization: 'Meta', dates: { start_date: '2023-01', is_current: true } },
     { job_title: 'AI Product Manager', organization: 'SolimHealth', dates: { start_date: '2022-08', completion_date: '2022-12' } },
