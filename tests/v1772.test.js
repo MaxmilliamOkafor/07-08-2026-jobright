@@ -37,7 +37,7 @@ const make = (profile) => {
     const DEFAULTS = { years: '7', country: 'Ireland' }; const _policyProfile = profile;
     ${require('./claims-lib.js')(src)}${body('yearsAnswer')}${body('knockoutPolicy')}${body('workAuthorisationAnswer')}${body('workAuthOptionIndex')}
     ${locLib()}
-    ${body('additionalCitizenshipAnswer')}${body('packKnockoutNo')}${body('determineYesNo')}
+    ${body('additionalCitizenshipAnswer')}${body('exportFollowUpNA')}${body('packKnockoutNo')}${body('determineYesNo')}
     exports.d = (q) => determineYesNo(q.toLowerCase());`)(x, profile);
   return x.d;
 };
@@ -46,9 +46,10 @@ const ADDL = 'Do you hold an ADDITIONAL citizenship, nationality, or permanent r
 const SPON = 'Will you now or could you in the future require sponsorship to obtain work authorization or to transfer or extend your current visa? (You must answer “Yes” if your current visa is tied to your spouse or partner’s visa or if you are on a bridging visa or working holiday visa)';
 
 console.log('The two questions');
-ok(d(ADDL) === 'no', 'additional citizenship (not Iran/Cuba/…) → No');
+ok(d(ADDL) === 'yes', 'additional citizenship (not Iran/Cuba/…) → Yes (corrected 28 Dec 2026)');
+ok(make({ nationality: 'France' })(ADDL) === 'no', '…No when your profile names a single nationality');
 ok(d(SPON) === 'no', 'sponsorship with "(You must answer Yes if …)" → No');
-ok(d('Do you have dual citizenship?') === 'no' && d('Are you a citizen of more than one country?') === 'no', 'dual / more than one country → No');
+ok(d('Do you have dual citizenship?') === 'yes' && d('Are you a citizen of more than one country?') === 'yes', 'dual / more than one country → Yes');
 ok(make({ second_nationality: 'Nigeria' })(ADDL) === 'yes', '…Yes when your profile names a second nationality');
 ok(d('Are you legally authorized to work in Ireland?') === 'yes', 'right to work is still Yes');
 ok(d('Are you a citizen, national or permanent resident of Cuba, Iran, North Korea or Syria?') === 'no', 'export control still No');

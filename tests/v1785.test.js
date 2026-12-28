@@ -146,8 +146,9 @@ const civicAcct = { name: 'Civic', jobs: [
     const b = enh.indexOf('    if (/^\\s*(citizenship|nationality)', a);
     vm.runInContext('this.f = function (l, p) {' + enh.slice(a, b > a && b - a < 900 ? b : enh.indexOf('\n', enh.indexOf("return 'N/A';", a))) + '\n return ""; };', c);
     const L = 'us export control laws 2026 in which country did you obtain citizenship nationality or permanent residency first';
-    eq('"which country … citizenship first" with one nationality → N/A', c.f(L, {}), 'N/A');
-    eq('…with a second nationality → not N/A', c.f(L, { second_nationality: 'France' }), '');
+    eq('"which country … citizenship first" on the export-control form → N/A', c.f(L, {}), 'N/A');
+    eq('…with a second nationality too: its note asks for N/A after a No (v18.02)', c.f(L, { second_nationality: 'France' }), 'N/A');
+    eq('…asked anywhere else, with two: yours to say', c.f(L.replace('us export control laws 2026 ', ''), { nationality: 'Ireland', second_nationality: 'United States' }), '');
   }
 
   console.log('\nAshby / Teamtailor answers');

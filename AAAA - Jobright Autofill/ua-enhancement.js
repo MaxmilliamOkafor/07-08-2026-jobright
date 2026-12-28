@@ -1300,8 +1300,17 @@
       linkedin: str(pi.linkedin_link || pi.linkedin), github: str(pi.github_link || pi.github_url),
       website: str(pi.personal_site_link || pi.personal_site),
     };
+    /* v18.02 — "Are you a US citizen?" was left open: your Jobright account says
+       which countries you are a citizen of, and nothing here read it. Ireland and
+       the US are the two you confirmed (28 Dec 2026); another one ticked there
+       (the UK) is not claimed on a form. */
+    const own = (((e.employmentInfo || {}).workAuthorizations) || []).filter((w) => w && /^yes$/i.test(str(w.citizenship))).map((w) => countryName(str(w.country)));
+    const cits = ['Ireland', 'United States'].filter((c) => own.includes(c));
+    if (cits[0]) out.nationality = cits[0];
+    if (cits[1]) out.second_nationality = cits[1];
     const work = (Array.isArray(e.workExperience) ? e.workExperience : []).map((w) => ({
-      title: str(w.job_title), company: str(w.organization), location: str(w.location),
+      // v18.02: this copy of your account can be old and still say "Meta"; the CV names them in full.
+      title: str(w.job_title), company: ({ meta: 'Meta Platforms Inc', accenture: 'Accenture plc', citi: 'Citigroup Inc' })[str(w.organization).toLowerCase()] || str(w.organization), location: str(w.location),
       start_date: str(w.dates && w.dates.start_date), end_date: str(w.dates && w.dates.completion_date),
       is_current: !!(w.dates && w.dates.is_current),
       description: Array.isArray(w.job_descriptions) && w.job_descriptions.length ? w.job_descriptions.join('\n') : str(w.summary),
@@ -1909,10 +1918,11 @@
       }
     }
     /* v17.85 — export-control follow-up: "In which country did you obtain
-       citizenship, nationality, or permanent residency first?" only applies with
-       a second citizenship; with one, N/A. */
-    if (/\b(which|what) country\b[^?]{0,60}\b(citizenship|nationality|residen\w*)\b[^?]{0,40}\bfirst\b/.test(l) &&
-        !String(p.second_nationality || p.nationality2 || p.second_citizenship || '').trim()) return 'N/A';
+       citizenship, nationality, or permanent residency first?" is N/A after a No
+       to the embargoed-country question (the form's own note). Anywhere else,
+       which one came first is yours to say (v18.02). */
+    if (/\b(which|what) country\b[^?]{0,60}\b(citizenship|nationality|residen\w*)\b[^?]{0,40}\bfirst\b/.test(l)) return /\bexport control\b/.test(l) || (String(p.nationality || p.citizenship || '').trim() && !String(p.second_nationality || p.nationality2 || p.second_citizenship || '').trim()) ? 'N/A' : '';
+    if (exportFollowUpNA(label)) return 'N/A';
     /* v17.94 — "If located in the US, in what city and state do you reside?" was
        answered "England". Asked only of people there: city and state when that is
        your country, otherwise N/A. */
@@ -2055,7 +2065,7 @@
        required SuccessFactors select stayed on "No Selection". A second
        citizenship is only filled from the profile. */
     if (/^\s*(citizenship|nationality)\s*(1|one|primary)?\s*$/.test(l)) return p.nationality || p.citizenship || p.country || DEFAULTS.country;
-    if (/^\s*(citizenship|nationality)\s*(2|3|two|second|secondary|other|additional)\s*$|^\s*(second|secondary|other|additional|dual)\s+(citizenship|nationality)\s*$/.test(l)) return p.second_nationality || p.nationality2 || '';
+    if (/^\s*(citizenship|nationality)\s*(2|3|two|second|secondary|other|additional)\s*$|^\s*(second|secondary|other|additional|dual)\s+(citizenship|nationality)\s*$/.test(l)) return p.second_nationality || p.nationality2 || p.second_citizenship || '';
     {
       // "…citizen, national or permanent resident of Cuba, Iran…?" is not a right-to-work question.
       const ko = packKnockoutNo(l);
@@ -2819,13 +2829,23 @@
        • needs adjustments / accommodations for the interview. */
   /* v17.72 — your answer (23 Nov 2026): "Do you hold an ADDITIONAL citizenship,
      nationality, or permanent residency of any other country that is NOT Iran,
-     Cuba, Syria, or North Korea?" → No. A second citizenship / nationality /
-     residency is Yes only when your profile names one (second nationality). */
+     Cuba, Syria, or North Korea?" → No.
+     v18.02 — corrected by you (28 Dec 2026): Yes, you hold two, Irish and US.
+     No only when your profile names a single nationality. */
   const ADDL_CITIZENSHIP_RE = /\b(additional|second|secondary|dual|another|multiple|more than one)\b[^?]{0,40}\b(citizenships?|nationalit(y|ies)|passports?|permanent residen\w*|residenc(y|ies))\b|\b(citizen|national)s? of (more than one|another|any other|multiple|a second) countr/;
   function additionalCitizenshipAnswer(q) {
     if (!ADDL_CITIZENSHIP_RE.test(q)) return null;
     const p = _policyProfile || {};
-    return String(p.second_nationality || p.nationality2 || p.second_citizenship || '').trim() ? 'yes' : 'no';
+    if (String(p.second_nationality || p.nationality2 || p.second_citizenship || '').trim()) return 'yes';
+    return String(p.nationality || p.citizenship || '').trim() ? 'no' : 'yes';
+  }
+  /* v18.02 — the export-control follow-ups on Fin's form ("Do you hold an
+     ADDITIONAL citizenship … that is NOT Iran, Cuba…?") carry the note "If you
+     answered No to above question(s), choose N/A here": with N/A on offer that
+     is the answer, however many citizenships you hold. */
+  function exportFollowUpNA(q) {
+    q = String(q || '').toLowerCase();
+    return ADDL_CITIZENSHIP_RE.test(q) && /\bnot (iran|cuba|syria|north korea)\b/.test(q);
   }
   /* v17.75 — "Are you located in US?" (Workday, LazyApply's 23 Nov log) came
      back Yes. A plain "are you located / based / living in <country>?" is
@@ -2922,8 +2942,7 @@
     const firm = q.match(/\b(?:currently|previously|ever)?\s*(?:been\s+)?employed (?:by|at|with)\s*,?\s*(?:or (?:have you )?(?:been|were you) (?:previously )?employed (?:by|at|with)\s*,?\s*)?([a-z0-9&.' -]{2,40}?)\s*\??$/);
     if (firm && !/\b(this|our|the) (company|organi[sz]ation|firm)\b|\b(any|a|an)\b/.test(firm[1])) {
       if (/\b(ever|previously|have you|formerly|in the past)\b/.test(q)) return workedAt(firm[1]) ? 'yes' : 'no';   // v17.95: past employers too
-      const cur = String((_policyProfile && (_policyProfile.current_company || _policyProfile.company)) || '').toLowerCase().trim();
-      return cur && firm[1].includes(cur) ? 'yes' : 'no';
+      return workedAt(firm[1], true) ? 'yes' : 'no';
     }
     /* v17.74 — from LazyApply's 17 Nov log: "Do you now work or have you ever
        worked at or for Carrier or any of its subsidiaries?" came back Yes here.
@@ -3178,14 +3197,23 @@
     return profileClaimAnswer(q, _policyProfile);
   }
   /* v17.95 — from Job Genie's live Workday runs (Fidelity, Analog Devices, Citi, Dec 2026). */
+  /* An employer under every name a form uses (v18.02): "Citigroup Inc" on the CV was
+     compared letter for letter, so "Have you ever worked for Citi?" came out No. */
+  function employerNames(company) {
+    const n = String(company || '').toLowerCase().replace(/[^a-z0-9&]+/g, ' ').replace(/\b(incorporated|inc|ltd|limited|llc|plc|gmbh|corp|corporation|co|company|group|holdings?|the)\b/g, ' ').replace(/\s+/g, ' ').trim();
+    const same = [['citi', 'citigroup', 'citibank'], ['meta', 'meta platforms', 'facebook']].find((g) => g.includes(n));
+    return !n ? [] : same || [n];
+  }
   // Employers in your work history, matched as whole words ("Citi" is not "Citizens Bank").
-  function workedAt(name) {
+  function workedAt(name, onlyCurrent) {
     const pp = _policyProfile || {};
     const words = (x) => ' ' + String(x || '').toLowerCase().replace(/[^a-z0-9&]+/g, ' ').trim() + ' ';
     const n = words(name).replace(/^ the /, ' ');
     if (n.trim().length < 2) return false;
-    return [pp.current_company, pp.company].concat([].concat(pp.work_experience || [], pp.work_experiences || []).map((w) => w && w.company))
-      .map(words).some((c) => c.trim().length >= 2 && (n.includes(c) || c.includes(n)));
+    const mine = [pp.current_company, pp.company].concat(onlyCurrent ? [] : [].concat(pp.work_experience || [], pp.work_experiences || []).map((w) => w && w.company));
+    const asked = [n].concat(employerNames(name).map(words));
+    return mine.concat(...mine.map(employerNames)).map(words)
+      .some((c) => c.trim().length >= 2 && asked.some((a) => a.includes(c) || c.includes(a)));
   }
   // "Have you previously worked for us?" names nobody: the Workday address does (citi.wd5.myworkdayjobs.com).
   function workedAtThisSite() {
@@ -4304,6 +4332,10 @@
   function optionIndexForDecision(texts, decision, question) {
     if (!texts || !texts.length || !decision) return -1;
     const norm = texts.map(t => (t || '').trim().toLowerCase());
+    if (question && exportFollowUpNA(question)) {
+      const na = norm.findIndex(t => /^(n\/?a|not applicable)\b/.test(t));
+      if (na >= 0) return na;
+    }
     // Work authorisation / sponsorship gets its own matcher — see above.
     const waQ = question ? workAuthorisationAnswer(question) : null;
     if (waQ) {

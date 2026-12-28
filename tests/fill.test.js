@@ -858,7 +858,8 @@ ${body('optionIndexForDecision')}
   const EMB = 'US Export Control laws 2026: Are you a citizen, national or permanent resident of Iran, Cuba, North Korea or Syria? *';
   const ADD = 'US Export Control laws 2026: Do you hold an ADDITIONAL citizenship, nationality, or permanent residency of any other country that is NOT Iran, Cuba, Syria or North Korea? *';
   eq('export control: "No" lands on No', ['Yes', 'No'][optCtx.optionIndexForDecision(['Yes', 'No'], 'no', EMB)], 'No');
-  eq('second citizenship: "No" lands on No (N/A / Yes / No)', ['N/A', 'Yes', 'No'][optCtx.optionIndexForDecision(['N/A', 'Yes', 'No'], 'no', ADD)], 'No');
+  eq('export-control follow-up: N/A, as the form asks after a No (v18.02)', ['N/A', 'Yes', 'No'][optCtx.optionIndexForDecision(['N/A', 'Yes', 'No'], 'yes', ADD)], 'N/A');
+  eq('second citizenship with only Yes and No: "Yes" lands on Yes', ['Yes', 'No'][optCtx.optionIndexForDecision(['Yes', 'No'], 'yes', ADD)], 'Yes');
   eq('a real right-to-work question still uses the stance matcher',
     optCtx.optionIndexForDecision(['I am authorised to work in the country which this role is located (citizen, permanent resident etc)', 'My current work authorisation requires sponsorship or renewal now or in the future.'], 'yes', 'Are you authorised to work in the country in which this role is located?'), 0);
 }
@@ -1465,7 +1466,7 @@ new Function('exports', `
   ${body('safeKnockoutAnswer')}
   ${body('determineYesNo')}
   ${locLib()}
-  ${body('additionalCitizenshipAnswer')}
+  ${body('additionalCitizenshipAnswer')}${body('exportFollowUpNA')}
   ${body('packKnockoutNo')}
   ${body('workAuthorisationAnswer')}
   ${body('workAuthOptionIndex')}
@@ -2638,7 +2639,7 @@ console.log('knockout answers are the ones that do not get you rejected');
     ${body('workAuthOptionIndex')}
     ${body('determineYesNo')}
     ${locLib()}
-    ${body('additionalCitizenshipAnswer')}
+    ${body('additionalCitizenshipAnswer')}${body('exportFollowUpNA')}
     ${body('packKnockoutNo')}
     exports.d = determineYesNo;
   `)(koCtx2);
@@ -3241,7 +3242,7 @@ console.log('v17.20: SuccessFactors — phone code, citizenship, CV dialog, Term
   eq('"Country/Region Code" is the dial code, from the phone first', /country\.\?\(region\.\?\)\?code[^\n]*dialCodeFromPhone\(p\.phone\)/.test(gv), true);
   const cit = gv.indexOf('(citizenship|nationality)\\s*(1|one|primary)'), wa = gv.indexOf('const wa = workAuthorisationAnswer');
   eq('"Citizenship 1:" is a country, asked before the right-to-work decider', cit > 0 && cit < wa, true);
-  eq('a second citizenship only comes from the profile', /p\.second_nationality \|\| p\.nationality2 \|\| ''/.test(gv), true);
+  eq('a second citizenship only comes from the profile', /p\.second_nationality \|\| p\.nationality2 \|\| p\.second_citizenship \|\| ''/.test(gv), true);
   const rx = /^\s*(citizenship|nationality)\s*(1|one|primary)?\s*$/;
   eq('"citizenship 1" matches', rx.test('citizenship 1 '), true);
   eq('a citizenship QUESTION does not', rx.test('do you hold eu citizenship '), false);
@@ -3781,7 +3782,7 @@ console.log('v17.32: Workday adds a Work Experience per role from Jobright\'s pr
     { job_title: 'Senior Data Analyst', organization: 'Citi', dates: { start_date: 'Aug 2017', completion_date: 'Mar 2021' } },
   ] });
   const roles = m.wdWorkEntries(jr);
-  eq('the built-in Workday filler sees all 4 roles (it saw only Meta)', roles.map((r) => r.company).join(', '), 'Meta, SolimHealth, Accenture, Citi');
+  eq('the built-in Workday filler sees all 4 roles (it saw only Meta)', roles.map((r) => r.company).join(', '), 'Meta Platforms Inc, SolimHealth, Accenture plc, Citigroup Inc');
   eq('…with their dates', roles.map((r) => `${r.start.m}/${r.start.y}-${r.current ? 'now' : r.end.m + '/' + r.end.y}`).join(' '), '01/2023-now 08/2022-12/2022 03/2021-07/2022 8/2017-3/2021');
   eq('…so wdMyExperience presses "Add Another" up to that count', /wdEnsureBlocks\(work, \['jobTitle', 'formField-jobTitle'\], roles\.length\)/.test(body('wdMyExperience')), true);
   const eng = fs.readFileSync(path.join(path.dirname(process.argv[2]), '../workday-engine/src/ua/entry.ts'), 'utf8');
@@ -3832,6 +3833,7 @@ console.log('v17.35: Ashby name / Yes-No buttons / picked location, Lever radios
       const document = { title: 'Research Engineer - Anthropic', querySelector: () => null, querySelectorAll: () => [] };
       const DEFAULTS = { years: '9', why: 'I admire the company culture and the opportunity to make a meaningful impact.', country: 'United Kingdom', cover: 'c', howHeard: 'LinkedIn', salary: '1' };
       ${body('isYesNoLocationQuestion')}
+      const exportFollowUpNA = () => false;
       const pastJobAnswer = () => null;
       ${src.slice(shapeStart, shapeEnd)}
       Object.assign(exports, { guessValue, pageCompanyName });

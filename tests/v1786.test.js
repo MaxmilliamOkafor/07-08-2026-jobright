@@ -33,7 +33,7 @@ const make = (profile) => {
     const DEFAULTS = { years: '7', country: 'Ireland' }; const _policyProfile = profile;
     ${require('./claims-lib.js')(src)}${body('yearsAnswer')}${body('knockoutPolicy')}${body('workAuthorisationAnswer')}${body('workAuthOptionIndex')}
     ${locLib()}
-    ${body('additionalCitizenshipAnswer')}${body('packKnockoutNo')}${body('determineYesNo')}
+    ${body('additionalCitizenshipAnswer')}${body('exportFollowUpNA')}${body('packKnockoutNo')}${body('determineYesNo')}
     exports.d = (q) => determineYesNo(q.toLowerCase());`)(x, profile);
   return x.d;
 };

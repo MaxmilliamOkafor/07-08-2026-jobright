@@ -158,6 +158,9 @@ node tests/v18000.test.js "$EXT" || fails=$((fails + 1))
 step "The phone keeps its country, every required question counts, Job Genie's CV wins (v18.01)"
 node tests/v18001.test.js "$EXT" || fails=$((fails + 1))
 
+step "v18.02: two citizenships, and N/A on the export-control follow-up"
+node tests/v18002.test.js "$EXT" || fails=$((fails + 1))
+
 step "Queue engine (service worker)"
 node tests/orchestrator.test.js "$EXT/ua-orchestrator.js" || fails=$((fails + 1))
 

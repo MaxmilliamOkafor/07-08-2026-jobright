@@ -52,7 +52,7 @@ for (const p of [{}, ENG]) table('unchanged', p, [
   ['Are you legally authorized to work in the United States?', 'yes'], ['Will you now or in the future require visa sponsorship?', 'no'], ['Do you have the right to work in Ireland?', 'yes'],
   ['Are you a US citizen or otherwise legally authorized to work in the US?', 'yes'], ['Are you willing to relocate?', 'yes'], ['Are you at least 18 years of age?', 'yes'], ['Do you agree to a background check?', 'yes'],
   ['Are you comfortable working weekends?', 'yes'], ['I declare the information given is true and complete', 'yes'], ['Do you accept the terms and conditions?', 'yes'], ['Do you have a reliable internet connection?', 'yes'], ['Can you commute to our Dublin office?', 'yes'], ['Have you been convicted of a felony?', 'no'], ['May we text you?', 'no'], ['Have you worked with us before?', 'no'],
-  ['Are you AWS certified?', 'yes'], ['Do you hold an additional citizenship?', 'no'], ['I certify that the information provided is true', 'yes'], ['Is your notice period less than 3 months?', 'yes'], ['Is your notice period under 2 weeks?', 'no'],
+  ['Are you AWS certified?', 'yes'], ['Do you hold an additional citizenship?', p.nationality ? 'no' : 'yes'], ['I certify that the information provided is true', 'yes'], ['Is your notice period less than 3 months?', 'yes'], ['Is your notice period under 2 weeks?', 'no'],
 ]);
 // Answered once, used for every wording of the same claim, and only that claim.
 table('your answer', {}, [
