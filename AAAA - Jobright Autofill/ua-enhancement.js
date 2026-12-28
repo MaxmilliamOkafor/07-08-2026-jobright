@@ -3285,6 +3285,17 @@
   function liveChoice(label, options) {
     const texts = (options || []).map((o) => String(o || '')), l = String(label || '').toLowerCase(), pp = _policyProfile || {};
     if (texts.length < 2) return '';
+    /* v18.03 — "U.S. Citizen/Permanent Resident" and "Irish citizen" on one list: the one for
+       the job's country, never the first. */
+    if (/\b(status|citizenship|nationality|authori[sz]ation|right to work)\b/.test(l)) {
+      const mine = claimNations(pp), of = (t) => (/\b(citizen|national|passport)/i.test(t) && !/\b(non|not)\b/i.test(t) && mine.find((c) => c === claimCountry(t))) || '';
+      const own = texts.filter(of);
+      if (new Set(own.map(of)).size > 1) {
+        let at = '';
+        try { at = claimCountry(workdayJobPlace() || [...document.querySelectorAll('.job__location,.location,[class*="job-location" i],[data-qa*="location" i]')].map((e) => e.textContent).join(' ') || document.title); } catch (_) {}
+        return own.find((t) => of(t) === at) || own.find((t) => LOC_EU.includes(of(t))) || '';
+      }
+    }
     if (/\b(immigration|residen\w+|work) (permission|status|permit)\b|\bpermission to (work|reside|remain)\b|\bright to work\b/.test(l) && texts.some((t) => /passport|\bstamp \d/i.test(t))) {
       const mine = claimNations(pp);
       const eu = mine.some((c) => LOC_EU.includes(c)) || (!mine.length && /\b(eu|eea|irish)\b/i.test(claimText([pp.visa_status, pp.work_authorization, pp.immigration_status])));

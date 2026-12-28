@@ -33,6 +33,12 @@ for (const q of ['Have you ever worked for Citizens Bank?', 'Have you ever worke
 const named = prof({ personalInfo: {}, workExperience: [{ job_title: 'Engineer', organization: 'Meta', dates: { is_current: true } }] });
 ok('an old copy of the account that says "Meta": the full name goes in', named.current_company === 'Meta Platforms Inc');
 
+const status = (place) => safe(() => new Function('_policyProfile', 'location', 'document', `${reLines}\n${loc}\n${require('./claims-lib.js')(src)}\nreturn liveChoice;`)(two, { pathname: '/', hostname: 'x' },
+  { title: '', querySelectorAll: () => [{ textContent: place }] })('What is your work authorization status?', ['No answer', 'U.S. Citizen/Permanent Resident', 'I have an ongoing application for a permit', 'Irish citizen']));
+ok('both on one list, a Dublin job: Irish citizen (v18.03)', status('Dublin, Ireland') === 'Irish citizen');
+ok('both on one list, no place known: Irish citizen', status('') === 'Irish citizen');
+ok('both on one list, a US job: US citizen', status('New York, United States') === 'U.S. Citizen/Permanent Resident');
+
 const pick = (texts, dec, q) => safe(() => new Function('texts', 'dec', 'q', `${reLines}\nconst workAuthorisationAnswer = () => null, isDeclineOption = () => false;\n${body('optionPolarity')}\n${body('exportFollowUpNA')}\n${body('optionIndexForDecision')}\nreturn texts[optionIndexForDecision(texts, dec, q)];`)(texts, dec, q));
 const FIN = 'US Export Control laws 2026: Do you hold an ADDITIONAL citizenship, nationality, or permanent residency of any other country that is NOT Iran, Cuba, Syria or North Korea?';
 ok('Fin: N/A', pick(['N/A', 'Yes', 'No'], 'yes', FIN) === 'N/A');

@@ -5708,7 +5708,8 @@ On 1.28.0, these pass:
 - Export-control follow-ups (Fin on Greenhouse) with N/A on offer get N/A, as the form's own note asks after a No.
 - "Have you ever worked for Citi / Citibank / Facebook?" is Yes when the CV says "Citigroup Inc" / "Meta Platforms Inc"; "Citizens Bank" stays No.
 - An old copy of the account that says "Meta", "Accenture" or "Citi" is typed in full, like the CV.
-- Test `tests/v18002.test.js` (23/23).
+- v18.03: both citizenships on one list ("U.S. Citizen", "Irish citizen"): the one for the job's country, Irish when the place is not known.
+- Test `tests/v18002.test.js` (26/26).
 
 ## v18.01 — Phone country, future-jobs question, Job Genie's CV (28 Dec 2026)
 
