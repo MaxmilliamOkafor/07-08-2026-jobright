@@ -5702,6 +5702,19 @@ On 1.28.0, these pass:
 - the leave-page test, 11/11;
 - the DOM units, 26/26, 4/4, 2/2 and 14/14.
 
+## v18.09 — No made-up referrer, and the letter in its own box (29 Dec 2026)
+
+- "If you were referred by a current employee or client, please include their name" stays blank unless your
+  profile names someone. It went out as "LinkedIn".
+- The cover letter is no longer typed into the CV's "Enter manually" box when both sit side by side.
+- "Start date year" and "End date year" of a school take that school's years from your profile, else stay
+  blank. They got "01" and "12", from a date made up out of today's. No start or end date is made up any more.
+- Veteran status, disability and Hispanic / Latino take the form's "prefer not to say" choice unless your
+  profile answers them. They said "I am not a protected veteran", "I do not have a disability" and "No".
+- Greenhouse's Gender and Veteran Status lists are opened again when the first press shut them, and "I don't
+  wish to answer" is taken as a way of not answering. They were searched for over and over and stayed empty.
+- Test `tests/v18009.test.js`.
+
 ## v18.08 — A claim is not a way of not answering (29 Dec 2026)
 
 - "I am a protected veteran, but I choose not to self-identify the classifications" says you are one. It was

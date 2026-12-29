@@ -1600,7 +1600,7 @@ eq('the option sharing the most words wins, not the first one touched',
   eq('and with nothing genuinely matching it declines rather than guessing', pick, null);
 }
 eq('a demographic question with no match still declines rather than inventing',
-  /pick = real\.find\(o => \/[^\n]*\(\?:prefer not\|decline\|do not wish\|not to say\)\/i\.test\(comboText\(o\)\)\);/.test(combo), true);
+  /pick = real\.find\(o => isDeclineOption\(comboText\(o\)\)\) \|\| real\.find\(o => \/[^\n]*\(\?:prefer not\|decline\|do not wish\|not to say\)\/i\.test\(comboText\(o\)\)\);/.test(combo), true);
 
 eq('a click that did not take is followed by the keyboard',
   /if \(!comboHasValue\(combo\)\) \{ await commitByKeyboard\(combo, pick\); \}/.test(combo), true);

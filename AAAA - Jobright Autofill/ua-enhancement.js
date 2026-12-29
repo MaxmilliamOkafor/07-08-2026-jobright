@@ -1248,7 +1248,8 @@
     // v17.68 — you told us (14 Nov 2026): under 30. A date of birth in your profile wins.
     ageUnder: 30,
     authorized: 'Yes', sponsorship: 'No', relocation: 'Yes', remote: 'Yes',
-    veteran: 'I am not a protected veteran', disability: 'I do not have a disability',
+    // v18.09 — veteran status and disability are declined, like ethnicity, unless your profile says.
+    veteran: 'Prefer not to say', disability: 'Prefer not to say',
     gender: 'Prefer not to say', ethnicity: 'Prefer not to say', race: 'Prefer not to say',
     // Seven, not five: this is the number typed into "how many years of X?" on
     // every ATS that asks, and a screening filter looking for a minimum never
@@ -2020,6 +2021,10 @@
     if (/\benglish\b/.test(l) && /proficien|fluen|level|skills|rate|assess|how (good|well)/.test(l) && !looksLikeYesNoQuestion(label)) return p.english_level || 'Advanced';
     if (/\b(public|online|professional) profile\b/.test(l)) return p.linkedin_profile_url || p.linkedin || '';
     if (/^where (are you|do you)\b.{0,30}\b(based|located|live|living|reside|residing)\b/.test(l)) return placeAnswer(p);
+    /* v18.09 — "If you were referred by a current employee or client, please include their
+       name": nobody referred you unless your profile says so. It went out as "LinkedIn"
+       (Real Chemistry on Greenhouse, live, 29 Dec 2026). */
+    if (/^if (you (were|are|have been)|someone|an? (current )?employee)\b.{0,60}\brefer\w*\b/.test(l)) return p.referral_name || p.referrer || '';
     // v17.94 — who referred you: from your profile, else nobody did (it got your job title, for the word "role").
     if (/\b(referred you|were you referred|been referred|who referred|name of [a-z ]{0,30}referr\w*|referrer( s)?( name)?|referral (name|contact))\b/.test(l))
       return p.referral_name || p.referrer || (/\b(has|have|did|were|was|are)\b/.test(l) ? 'No' : '');
@@ -2077,8 +2082,8 @@
     // real relocation check further down the chain ever got a chance to run. Anchored
     // to the label being (almost) exactly "From"/"To" — the actual real-world pattern
     // for the bare From/To column headers on work-experience date ranges.
-    if (/^from$|start.?date|begin.?date/.test(l) && !/salary|pay/.test(l)) return p.work_start_year ? `01/${p.work_start_year}` : `01/${new Date().getFullYear() - 2}`;
-    if (/^to$|end.?date/.test(l) && !/salary|pay|email/.test(l)) return p.work_end_year ? `12/${p.work_end_year}` : `12/${new Date().getFullYear()}`;
+    if (/^from$|start.?date|begin.?date/.test(l) && !/salary|pay/.test(l)) return !p.work_start_year ? '' : /\byear\b/.test(l) ? String(p.work_start_year) : `01/${p.work_start_year}`;
+    if (/^to$|end.?date/.test(l) && !/salary|pay|email/.test(l)) return !p.work_end_year ? '' : /\byear\b/.test(l) ? String(p.work_end_year) : `12/${p.work_end_year}`;
     if (/salary|compensation|pay|desired.?pay/.test(l)) return p.expected_salary || DEFAULTS.salary;
     /* An e-signature box wants the applicant's NAME typed in, and the date box
        beside it wants today. Both are REQUIRED on SmartRecruiters' preliminary
@@ -2406,7 +2411,17 @@
     } catch (_) {}
     return false;
   }
+  /* v18.09 — Greenhouse's "Start date year" / "End date year" of a school entry: that school's own
+     years from your profile, else blank. "01/2024" and "12/2026" were typed, a date made up from
+     today, and the boxes kept "01" and "12" (Real Chemistry, live, 29 Dec 2026). */
+  function schoolYearBox(el, p) {
+    const m = /^(start|end)-year--(\d+)$/.exec((el && el.id) || '');
+    if (!m) return null;
+    const e = wdEducationEntries(p)[+m[2]] || {};
+    return String((m[1] === 'start' ? e.startYear : e.endYear) || '');
+  }
   function guessFieldValue(label, p, el) {
+    { const y = schoolYearBox(el, p); if (y !== null) return y; }
     if (isSignatureDateBox(label, el)) return todayForField(el, 0);
     // v17.94 — "Where are you currently based and authorised to work?" wants a place, not Yes.
     if (el && /^(INPUT|TEXTAREA)$/.test(el.tagName) && !/^(radio|checkbox)$/i.test(el.type || '') && /^\W*where (are|do) you\b.{0,30}\b(based|located|live|living|reside|residing)\b/i.test(String(label || '')) && !isManualAnswer(label, el)) return placeAnswer(p);
@@ -6097,6 +6112,9 @@
     for (const el of hosts) {
       let scope = el;
       for (let up = 0; up < 4 && scope; up++) {
+        // v18.09 — a part of the page that holds the CV's upload too is not the letter's: the
+        // letter was typed into the CV's "Enter manually" box (Real Chemistry, live, 29 Dec 2026).
+        try { if (scope.querySelectorAll('input[type="file"]').length > 1) break; } catch (_) {}
         const t = (scope.innerText || scope.textContent || '').replace(/\s+/g, ' ').trim();
         if (t && t.length < 600 && COVER_UPLOAD_RE.test(t)) return scope;
         scope = scope.parentElement;
@@ -6538,6 +6556,9 @@
     triggerMouse(combo);
     await sleep(450);
     let opts = optionsNow();
+    // v18.09 — the press shut a list that was open already: once more opens it. Greenhouse's does not
+    // open on the arrow key, so Gender and Veteran Status were searched for over and over (29 Dec 2026).
+    if (!opts.length && typeBox && typeBox.getAttribute('aria-expanded') === 'false') { triggerMouse(combo); await sleep(450); opts = optionsNow(); }
     if (!opts.length) {
       try {
         const inner = typeBox || combo;
@@ -6709,8 +6730,9 @@
     }
     // Demographic questions: never invent a specific answer — decline instead.
     const label = norm(getLabel(combo) || '');
-    if (!pick && /gender|disability|veteran|race|ethnic|sex\b/.test(label)) {
-      pick = real.find(o => /^(?!\s*(?:yes\b|i(?:['’]| a)m an?\s|i have an?\s|i identify as\s|i belong\s))[\s\S]*?(?:prefer not|decline|do not wish|not to say)/i.test(comboText(o)));
+    if (!pick && /gender|disability|veteran|race|ethnic|hispanic|latino|sex\b/.test(label)) {
+      // v18.09 — "I don't wish to answer" is one too.
+      pick = real.find(o => isDeclineOption(comboText(o))) || real.find(o => /^(?!\s*(?:yes\b|i(?:['’]| a)m an?\s|i have an?\s|i identify as\s|i belong\s))[\s\S]*?(?:prefer not|decline|do not wish|not to say)/i.test(comboText(o)));
     }
     // Last resort, and ONLY for a required field: an empty required dropdown
     // blocks submission outright, so any sane option beats leaving it blank.
@@ -20649,10 +20671,10 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
     // ===== EEO / DIVERSITY =====
     { keywords: ['gender', 'identity'], response: 'Prefer not to say' },
     { keywords: ['race', 'ethnicity'], response: 'Prefer not to say' },
-    { keywords: ['hispanic', 'latino'], response: 'No' },
-    { keywords: ['disability', 'status'], response: 'I do not have a disability' },
-    { keywords: ['veteran', 'status'], response: 'I am not a protected veteran' },
-    { keywords: ['protected', 'veteran'], response: 'I am not a protected veteran' },
+    { keywords: ['hispanic', 'latino'], response: 'Prefer not to say' },
+    { keywords: ['disability', 'status'], response: 'Prefer not to say' },
+    { keywords: ['veteran', 'status'], response: 'Prefer not to say' },
+    { keywords: ['protected', 'veteran'], response: 'Prefer not to say' },
     { keywords: ['military', 'service'], response: 'No' },
     { keywords: ['pronouns'], response: 'Prefer not to say' },
     { keywords: ['sexual', 'orientation'], response: 'Prefer not to say' },
@@ -20790,11 +20812,11 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
 
   // Corrections for answers an earlier seed wrote into storage (v1.5.4). Only entries still
   // holding the old seeded value are touched, so anything you edited yourself is kept.
-  const SEED_FIXES = [{"sig": "available|start", "old": "Immediately", "new": "1 month's notice"}, {"sig": "available|start", "old": "1 month notice", "new": "1 month's notice"}, {"sig": "start|when|work", "old": "Within 2 weeks", "new": "Within 1 month"}, {"sig": "date|earliest|start", "old": "Immediately", "new": "1 month from offer"}, {"sig": "notice|period", "old": "2 weeks", "new": "1 month"}, {"sig": "days|notice|required", "old": "14", "new": "30"}, {"sig": "can|immediately|start", "old": "Yes", "new": "No"}, {"sig": "desired|salary", "old": "80000", "new": "60000"}, {"sig": "expected|salary", "old": "80000", "new": "60000"}, {"sig": "expectation|salary", "old": "80000", "new": "60000"}, {"sig": "minimum|salary", "old": "70000", "new": null}, {"sig": "current|salary", "old": "75000", "new": "50000"}, {"sig": "hourly|rate", "old": "40", "new": null}, {"sig": "degree|highest", "old": "Bachelor's Degree", "new": "Master's Degree"}, {"sig": "education|level", "old": "Bachelor's Degree", "new": "Master's Degree"}, {"sig": "gpa", "old": "3.6", "new": "3.90"}, {"sig": "experience|years", "old": "7", "new": "9"}, {"sig": "experience|professional|years", "old": "7", "new": "9"}, {"sig": "experience|total|years", "old": "7", "new": "9"}, {"sig": "experience|relevant", "old": "7 years", "new": "9 years"}, {"sig": "experience|management", "old": "3 years", "new": null}, {"sig": "certifications|professional", "old": "AWS Certified Solutions Architect, Certified Scrum Master", "new": null}, {"sig": "clearance|security", "old": "None", "new": null}, {"sig": "additional|information", "old": "I am available to start within two weeks and am fully authorized to work without sponsorship. I am happy to provide references or complete any assessments as needed.", "new": null}];
+  const SEED_FIXES = [{"sig": "hispanic|latino", "old": "No", "new": "Prefer not to say"}, {"sig": "disability|status", "old": "I do not have a disability", "new": "Prefer not to say"}, {"sig": "status|veteran", "old": "I am not a protected veteran", "new": "Prefer not to say"}, {"sig": "protected|veteran", "old": "I am not a protected veteran", "new": "Prefer not to say"}, {"sig": "available|start", "old": "Immediately", "new": "1 month's notice"}, {"sig": "available|start", "old": "1 month notice", "new": "1 month's notice"}, {"sig": "start|when|work", "old": "Within 2 weeks", "new": "Within 1 month"}, {"sig": "date|earliest|start", "old": "Immediately", "new": "1 month from offer"}, {"sig": "notice|period", "old": "2 weeks", "new": "1 month"}, {"sig": "days|notice|required", "old": "14", "new": "30"}, {"sig": "can|immediately|start", "old": "Yes", "new": "No"}, {"sig": "desired|salary", "old": "80000", "new": "60000"}, {"sig": "expected|salary", "old": "80000", "new": "60000"}, {"sig": "expectation|salary", "old": "80000", "new": "60000"}, {"sig": "minimum|salary", "old": "70000", "new": null}, {"sig": "current|salary", "old": "75000", "new": "50000"}, {"sig": "hourly|rate", "old": "40", "new": null}, {"sig": "degree|highest", "old": "Bachelor's Degree", "new": "Master's Degree"}, {"sig": "education|level", "old": "Bachelor's Degree", "new": "Master's Degree"}, {"sig": "gpa", "old": "3.6", "new": "3.90"}, {"sig": "experience|years", "old": "7", "new": "9"}, {"sig": "experience|professional|years", "old": "7", "new": "9"}, {"sig": "experience|total|years", "old": "7", "new": "9"}, {"sig": "experience|relevant", "old": "7 years", "new": "9 years"}, {"sig": "experience|management", "old": "3 years", "new": null}, {"sig": "certifications|professional", "old": "AWS Certified Solutions Architect, Certified Scrum Master", "new": null}, {"sig": "clearance|security", "old": "None", "new": null}, {"sig": "additional|information", "old": "I am available to start within two weeks and am fully authorized to work without sponsorship. I am happy to provide references or complete any assessments as needed.", "new": null}];
   async function seedOnce() {
     try {
       const flag = await new Promise(r => chrome.storage.local.get(SEEDED_FLAG, d => r(d[SEEDED_FLAG])));
-      if (flag === '1.5.6') { LOG('Seed bank already installed'); return; }
+      if (flag === '1.5.7') { LOG('Seed bank already installed'); return; }
       let existing = await new Promise(r => chrome.storage.local.get(SEED_KEY, d => r(d[SEED_KEY] || [])));
       let fixed = 0;
       existing = existing.filter((e) => {
@@ -20815,7 +20837,7 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
         existing.push({ keywords: entry.keywords, response: entry.response, appearances: 1, createdAt: Date.now(), updatedAt: Date.now(), seeded: true });
         added++;
       }
-      await new Promise(r => chrome.storage.local.set({ [SEED_KEY]: existing, [SEEDED_FLAG]: '1.5.6' }, r));
+      await new Promise(r => chrome.storage.local.set({ [SEED_KEY]: existing, [SEEDED_FLAG]: '1.5.7' }, r));
       LOG(`Seeded ${added} knockout responses (total ${existing.length})`);
     } catch (e) { LOG('Seed error:', e.message); }
   }
