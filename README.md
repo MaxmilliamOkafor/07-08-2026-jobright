@@ -5702,6 +5702,15 @@ On 1.28.0, these pass:
 - the leave-page test, 11/11;
 - the DOM units, 26/26, 4/4, 2/2 and 14/14.
 
+## v18.07 — Every citizenship, and no birth place from the address (29 Dec 2026)
+
+- "Select your citizenship(s) (both present and past)" was left empty (Isar Aerospace, Greenhouse): a list that takes several gets Irish, US and British.
+- "Country of birth" was answered with your home country; it is filled only when the profile states it.
+- "Are you severely disabled?" with only "Disabled" and "No selection" took "Disabled"; it takes "No selection".
+- The cover text on `job-boards.eu.greenhouse.io` named the employer "Eu".
+- The queue no longer pops up "A job needs you".
+- Tests `tests/v18007.test.js`.
+
 ## v18.06 — Found by running it alone on live forms (29 Dec 2026)
 
 - Lever: a required "Current location" stayed empty. Lever empties the box when it loses focus and only searches on a keydown; the city is now typed the way Lever listens for, and "Dublin, IRL" is picked.

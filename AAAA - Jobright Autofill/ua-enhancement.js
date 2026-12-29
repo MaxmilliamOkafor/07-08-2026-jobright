@@ -1722,7 +1722,9 @@
     /* Last resort: the employer's own label in the host. On a white-labelled ATS
        that IS the company — apply.deloitte.com, careers-amd.icims.com. */
     try {
-      const h = location.hostname.replace(/^(www|apply|jobs|careers|boards|job-boards|recruiting)[.-]/i, '');
+      // job-boards.eu.greenhouse.io and jobs.eu.lever.co: "eu" is the board's region,
+      // not an employer ("I am writing to apply to Eu", Isar Aerospace, 29 Dec 2026).
+      const h = location.hostname.replace(/^(www|apply|jobs|careers|boards|job-boards|recruiting)[.-]/i, '').replace(/^(eu|us|uk|ca|au)\.(?=(greenhouse|lever|ashbyhq|smartrecruiters|workable|icims)\.)/i, '');
       const label = (h.split('.')[0] || '').replace(/^careers-/i, '');
       if (label && label.length > 1 && !ATS_HOST_LABEL_RE.test(label)) {
         return label.charAt(0).toUpperCase() + label.slice(1);
@@ -1936,6 +1938,10 @@
     if (co && co.toLowerCase() !== city.toLowerCase()) parts.push(co);
     return parts.join(', ');
   }
+  /* v18.07 — where you were born is not where you live: "Country of birth" was
+     answered from your address (Isar Aerospace, live 29 Dec 2026). Only a birth
+     place your own profile states is given. */
+  const BIRTH_PLACE_RE = /\b(country|city|town|place|state|county|region) of (your )?birth\b|\bbirth ?(country|place|city|town)\b|\b(where|(which|what) (country|city|town)) (were|was) you born\b/i;
   function guessValue(label, p) {
     // Trimmed: "Name*" became "name " and missed ^name$ — Ashby's required
     // full-name box was left empty and the form could never be sent.
@@ -1943,6 +1949,7 @@
     // v17.67 — a yes/no question that mentions a place is not asking for the place.
     const yn = isYesNoLocationQuestion(label);
     { const past = pastJobAnswer(label); if (past !== null) return past; }   // v17.95
+    if (BIRTH_PLACE_RE.test(l)) return String((/country/.test(l) ? p.birth_country || p.country_of_birth : /city|town/.test(l) ? p.birth_city : p.place_of_birth || p.birth_place) || '');
     // v17.94 — "How did you first hear about this ROLE?" was answered with your job title.
     if (/\b(how|where) did you (first |originally )?(hear|find out|learn|come across)\b/.test(l)) return p.how_heard || p.howHeard || DEFAULTS.howHeard;
     /* v17.94 — "Your proficiency in French (speaking, reading, writing)" got your
@@ -2118,7 +2125,7 @@
     if (RELOCATION_RE.test(label || '')) return DEFAULTS.relocation;
     if (/remote|work.*home|hybrid|on.?site/.test(l)) return DEFAULTS.remote;
     if (/veteran|military|armed.?forces/.test(l)) return p.veteran || DEFAULTS.veteran;
-    if (/disabilit/.test(l)) return p.disability || DEFAULTS.disability;
+    if (/disabilit|\b(are you|do you|registered|severely|considered)\b.{0,40}\bdisabled\b/.test(l)) return p.disability || DEFAULTS.disability;
     if (/gender|sex\b|pronouns/.test(l)) return p.gender || DEFAULTS.gender;
     if (/ethnic|race|racial|heritage/.test(l)) return p.ethnicity || p.race || DEFAULTS.ethnicity;
     if (/country.?(region.?)?code|phone.?code|dial.?code|calling.?code/.test(l)) return dialCodeFromPhone(p.phone) || p.phoneCountryCode || DEFAULTS.phoneCountryCode;
@@ -5068,7 +5075,8 @@
            your status on 9 Nov: an untrue answer is worse than a job that
            stops and says which question it needs. Only a list with a single
            choice is taken unasked. */
-        if (!opt && opts.length === 1) opt = opts[0];
+        if (!opt) opt = unsaidOption(el.options, o => o.text, lbl);
+        if (!opt && opts.length === 1 && !DISABLED_ONLY_RE.test(opts[0].text) && !BIRTH_PLACE_RE.test(lbl || '')) opt = opts[0];
         // Your answer is known but is not on the list ("country where you
         // reside": Poland / Ukraine / Ireland / Germany / Other, and you live
         // elsewhere): the list's own "Other" is the true answer.
@@ -6565,7 +6573,12 @@
     const isPlaceholder = (t) => /^(select|choose|pick|--|—|none|please select|n\/a|no selection|not selected)\b/i.test(t);
     // v17.85 — "N/A" is a real answer when it is the one we want (see guessValue).
     const real = opts.filter(o => !isPlaceholder(comboText(o)) || (/^n\/?a$/.test(want) && /^\s*n\/a\s*$/i.test(comboText(o))));
-    let pick = null;
+    let pick = unsaidOption(opts, (o) => comboText(o), comboQuestion(combo));
+    // Where you were born: your profile's own word for it, or nothing.
+    if (BIRTH_PLACE_RE.test(comboQuestion(combo))) {
+      pick = (want && real.find(o => norm(comboText(o)) === want)) || null;
+      if (!pick) { try { escapeList(combo); } catch (_) {} if (typed) { try { nativeSet(typeBox, ''); } catch (_) {} } return false; }
+    }
 
     /* A years dropdown is a RANGE list, and the plain matchers cannot read one:
        looking for "7" among "Less than 1 year", "1-2 years", "3-5 years",
@@ -6584,7 +6597,7 @@
        country, "london" for relocation, "advanced" for "have you written evals" —
        and the fuzzy matchers below turned that into an arbitrary "Yes". Only on a
        binary option set, exactly as selectOptionForQuestion gates native selects. */
-    if (qFull.trim()) {
+    if (!pick && qFull.trim()) {
       const texts = real.map(o => comboText(o));
       const pols = texts.map(optionPolarity);
       const binary = texts.length <= 3 && ((pols.includes(1) && pols.includes(-1)) ||
@@ -6611,6 +6624,11 @@
           if (wi >= 0) pick = real[wi];
         }
       } catch (_) {}
+    }
+    // v18.07 — a list of countries under "your citizenship(s)": yours, the first the one your profile names first.
+    if (!pick && !want && real.length > 3 && CITIZEN_LIST_RE.test(qFull) && !CITIZEN_OTHER_RE.test(qFull)) {
+      const mine = claimNations(_policyProfile || {});
+      for (const land of mine) { pick = real.find(o => sameLand(o, land)) || null; if (pick) break; }
     }
     const isYearsQ = !pick && YEARS_Q_RE.test(qFull);
     if (isYearsQ) {
@@ -6698,7 +6716,7 @@
     // blocks submission outright, so any sane option beats leaving it blank.
     // v17.62: only when the list has ONE choice. The first of several is a
     // guess, and a guess on an application can be an untrue statement.
-    if (!pick && required && real.length === 1) pick = real[0];
+    if (!pick && required && real.length === 1 && !DISABLED_ONLY_RE.test(comboText(real[0]))) pick = real[0];
     if (!pick) {
       try { escapeList(combo); } catch (_) {}
       if (typed) { try { nativeSet(typeBox, ''); } catch (_) {} }   // our search text is not an answer
@@ -6711,7 +6729,54 @@
     await sleep(350);
     if (!comboHasValue(combo)) { triggerMouse(pick); await sleep(300); }   // some need the row itself
     if (!comboHasValue(combo)) { await commitByKeyboard(combo, pick); }
+    if (comboHasValue(combo)) await everyCitizenship(combo, qFull);
     return comboHasValue(combo);
+  }
+  /* v18.07 — German forms ask "Are you severely disabled?" with only "Disabled"
+     and "No selection". The second read as a placeholder, one option was left, and
+     the single-choice rule took it: "Disabled" (Isar Aerospace, live 29 Dec 2026). */
+  const DISABLED_ONLY_RE = /^\s*(yes,? )?(i am )?(severely |registered )?disabled\s*$/i;
+  function unsaidOption(opts, textOf, question) {
+    if (!/disabilit|\bdisabled\b/i.test(question || '')) return null;
+    const p = _policyProfile || {};
+    if (/^\s*(yes|true)\b|^i have a disab|^disabled/i.test(String(p.disability || ''))) return null;
+    const list = Array.from(opts || []);
+    const none = list.find(o => /^\W*(no selection|not specified|none|not disabled)\W*$/i.test(textOf(o)));
+    const rest = list.filter(o => o !== none && textOf(o).trim() && !/^\W*(select|choose|please|pick)\b/i.test(textOf(o)));
+    return none && rest.length === 1 && DISABLED_ONLY_RE.test(textOf(rest[0])) ? none : null;
+  }
+  /* v18.07 — a list that takes several citizenships gets all of yours: "Select
+     your citizenship(s) (both present and past)" held only the first, above a
+     declaration that it is complete. Only a control that shows picks as chips. */
+  const CITIZEN_LIST_RE = /\b(your|all) (current )?(citizenship|nationalit)|^\W*(citizenship|nationalit)/i;
+  const CITIZEN_OTHER_RE = /\b(birth|born|primary|main|first|second|secondary|additional|dual|other)\b/i;
+  const sameLand = (o, land) => comboText(o).length < 40 && !/minor outlying|virgin/i.test(comboText(o)) && claimCountry(comboText(o)) === land;
+  async function everyCitizenship(combo, question) {
+    try {
+      const q = String(question || '');
+      if (!/citizenship|nationalit/i.test(q) || CITIZEN_OTHER_RE.test(q)) return;
+      const ctrl = reactSelectControl(combo) || (combo.querySelector && combo.querySelector(RS_CONTROL_SEL));
+      if (!ctrl) return;
+      const chips = () => Array.from(ctrl.querySelectorAll('[class*="multi-value__label" i],[class*="multiValueLabel" i]')).map(c => claimCountry(comboText(c)) || '?');
+      if (!chips().length) return;
+      const mine = Array.from(new Set(claimNations(_policyProfile || {})));
+      if (mine.length < 2 || chips().some(c => !mine.includes(c))) return;
+      const box = ctrl.querySelector('input') || ctrl;
+      for (const land of mine) {
+        if (chips().includes(land)) continue;
+        let hit = null;
+        for (let i = 0; i < 4 && !hit; i++) {
+          // Greenhouse draws the open list at the end of the page: named by the box once it is open.
+          const list = () => visibleOptions(listboxFor(box) || ctrl.parentElement);
+          if (!list().length) { triggerMouse(box); await sleep(300); }
+          hit = list().find(o => sameLand(o, land)) || null;
+        }
+        if (!hit) continue;
+        triggerMouse(hit);
+        for (let i = 0; i < 6 && !chips().includes(land); i++) await sleep(60);
+      }
+      if (box.getAttribute('aria-expanded') === 'true') escapeList(box);
+    } catch (_) {}
   }
 
   /* The keyboard is how these components were built to be driven, and on some it
@@ -7553,8 +7618,9 @@
       // answer" style option over guessing a SPECIFIC demographic value.
       if (!opt && isEEO) opt = opts.find(o => /prefer not|decline|not to|do not|don.t wish/i.test(o.text));
       if (!opt && !isEEO) opt = choiceByMeaning(sel, lbl, p);
+      if (!opt) opt = unsaidOption(sel.options, o => o.text, lbl);
       if (opt) { setSelectValue(sel, opt.value); filled++; }
-      else if (isFieldRequired(sel) && opts.length) {
+      else if (isFieldRequired(sel) && opts.length && !BIRTH_PLACE_RE.test(lbl || '') && !(opts.length === 1 && DISABLED_ONLY_RE.test(opts[0].text))) {
         // v17.62: never the first option because nothing matched — see
         // guaranteeRequiredFields. A single-choice list is the only exception.
         if (opts.length === 1) { setSelectValue(sel, opts[0].value); filled++; }

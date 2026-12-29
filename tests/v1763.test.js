@@ -54,7 +54,7 @@ console.log('OpenText: a list that fills after another answer');
 {
   const g = fn('guaranteeRequiredFieldsPass');
   ok(/await waitUntil\(\(\) => selectOptions\(el\)\.some\(o => o\.value && o\.index > 0 && \(o\.text \|\| ''\)\.trim\(\)\), 4000, 200\);/.test(g), 'waits up to 4s for State to get its choices');
-  ok(/if \(!opt && opts\.length === 1\) opt = opts\[0\];/.test(g) && !/if \(!opt\) opt = opts\[0\];/.test(g), 'still never guesses the first of several');
+  ok(/if \(!opt && opts\.length === 1(?: && !DISABLED_ONLY_RE[^\n]*)?\) opt = opts\[0\];/.test(g) && !/if \(!opt\) opt = opts\[0\];/.test(g), 'still never guesses the first of several');
 }
 
 console.log('iCIMS: the account password on the application');

@@ -1439,7 +1439,6 @@
           });
           if (msg.blocked) {
             log(`✋ ${label} — ${msg.provider || 'CAPTCHA'}: needs you. Its tab stays open; the queue carries on.`, 'err');
-            notify('A job needs you', `${msg.provider || 'CAPTCHA'} on ${label}. Open that tab to solve it — the rest of the queue keeps running.`);
             // The job no longer counts against concurrency, so a slot just came
             // free. Use it now rather than waiting for the next watchdog tick.
             await fillSlots();

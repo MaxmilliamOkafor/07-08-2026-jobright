@@ -136,9 +136,9 @@ console.log('Workday: a current role on a site with no "I currently work here" b
 console.log('a dropdown nothing matches is left for you, never given the first option');
 {
   ok(!/if \(!opt\) opt = opts\[0\];/.test(src), 'required-field pass: no first-option fallback');
-  ok(/if \(!opt && opts\.length === 1\) opt = opts\[0\];/.test(src), '…a single-choice list is still taken');
+  ok(/if \(!opt && opts\.length === 1(?: && !DISABLED_ONLY_RE[^\n]*)?\) opt = opts\[0\];/.test(src), '…a single-choice list is still taken');
   ok(!/setSelectValue\(sel, opts\[0\]\.value\); filled\+\+;\n      \}\n    \}/.test(src) || /if \(opts\.length === 1\) \{ setSelectValue\(sel, opts\[0\]\.value\); filled\+\+; \}/.test(src), 'fallback fill: only a single-choice list');
-  ok(/if \(!pick && required && real\.length === 1\) pick = real\[0\];/.test(src) && !/if \(!pick && required\) pick = real\[0\];/.test(src), 'custom dropdowns: only a single-choice list');
+  ok(/if \(!pick && required && real\.length === 1(?: && !DISABLED_ONLY_RE[^\n]*)?\) pick = real\[0\];/.test(src) && !/if \(!pick && required\) pick = real\[0\];/.test(src), 'custom dropdowns: only a single-choice list');
   ok(!/\|\| opts\[0\];\n      pick\.click\(\);/.test(src), 'chat questions: no first-choice click');
   ok(/kind: 'no-matching-option'/.test(src), 'the unanswered dropdown is recorded for the Debugger');
   const Q = rxOf('PRIOR_TIE_Q_RE'), O = rxOf('NO_PRIOR_TIE_OPTION_RE');
