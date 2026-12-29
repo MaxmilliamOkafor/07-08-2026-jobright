@@ -9,6 +9,7 @@ const fs = require('fs'), path = require('path');
 const EXT = process.argv[2];
 const rd = (f) => fs.readFileSync(path.join(EXT, f), 'utf8').replace(/\r\n/g, '\n');
 const src = rd('ua-enhancement.js');
+require('./home-lib.js')(src);
 let pass = 0, fail = 0;
 const eq = (n, g, w) => { if (JSON.stringify(g) === JSON.stringify(w)) pass++; else { fail++; console.log(`  FAIL ${n}\n       got  ${JSON.stringify(g)}\n       want ${JSON.stringify(w)}`); } };
 const lines = src.split('\n');

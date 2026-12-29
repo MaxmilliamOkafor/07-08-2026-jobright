@@ -9,6 +9,7 @@
 const fs = require('fs'), path = require('path');
 const EXT = process.argv[2] || path.resolve(__dirname, '../AAAA - Jobright Autofill');
 const src = fs.readFileSync(path.join(EXT, 'ua-enhancement.js'), 'utf8');
+require('./home-lib.js')(src);
 
 let pass = 0, fail = 0;
 const ok = (c, n) => { if (c) { pass++; console.log('  ok   ' + n); } else { fail++; console.log('  FAIL ' + n); } };

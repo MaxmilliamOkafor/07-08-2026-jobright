@@ -7,6 +7,7 @@
 const fs = require('fs'), path = require('path');
 const EXT = process.argv[2] || path.resolve(__dirname, '../AAAA - Jobright Autofill');
 const src = fs.readFileSync(path.join(EXT, 'ua-enhancement.js'), 'utf8');
+require('./home-lib.js')(src);
 const eng = fs.readFileSync(path.join(EXT, 'ua-wd-engine.js'), 'utf8');
 
 let pass = 0, fail = 0;
@@ -44,7 +45,7 @@ console.log('label rules');
   // the rules themselves, as shipped
   const rule = (re) => { const m = gv.match(re); if (!m) throw new Error('rule missing ' + re); return m[0]; };
   const norm = (s) => s.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
-  const townRx = eval(rule(/\/\^town\$\|[^\n]*?\/(?=\.test\(l\)\) return p\.city)/));
+  const townRx = eval(rule(/\/\^town\$\|[^\n]*?\/(?=\.test\(l\)\) return cityBoxAnswer\(p\))/));
   ok(townRx.test(norm('Town *')) && townRx.test(norm('Town or City')) && !townRx.test(norm('Downtown office preference')), 'Town → your city');
   ok(/\\bcounty\\b\/\.test\(l\) && !\/country\/\.test\(l\)\) return p\.county \|\| p\.state/.test(gv), 'County → your county, else state');
   const zipRx = eval(rule(/\/zip\|postal\|post \?code\|\\beircode\\b\//));

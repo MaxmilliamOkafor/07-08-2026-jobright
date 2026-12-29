@@ -13,6 +13,7 @@ const vm = require('vm');
 
 const EXT = process.argv[2];
 const enh = fs.readFileSync(path.join(EXT, 'ua-enhancement.js'), 'utf8');
+require('./home-lib.js')(enh);
 const orch = fs.readFileSync(path.join(EXT, 'ua-orchestrator.js'), 'utf8');
 let pass = 0, fail = 0;
 const eq = (name, got, want) => {
@@ -153,7 +154,7 @@ const civicAcct = { name: 'Civic', jobs: [
 
   console.log('\nAshby / Teamtailor answers');
   {
-    const c = { DEFAULTS: { country: 'Ireland' } };
+    const c = { DEFAULTS: { country: 'Ireland' }, homeCity: globalThis.homeCity };
     vm.createContext(c);
     const a = enh.indexOf('  function placeAnswer(p) {');
     vm.runInContext(enh.slice(a, enh.indexOf('  function guessValue(label, p) {', a)) + '\nthis.f = placeAnswer;', c);

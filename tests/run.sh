@@ -161,6 +161,9 @@ node tests/v18001.test.js "$EXT" || fails=$((fails + 1))
 step "v18.02: two citizenships, and N/A on the export-control follow-up"
 node tests/v18002.test.js "$EXT" || fails=$((fails + 1))
 
+step "v18.05: location questions get the city, not the postal town"
+node tests/v18005.test.js "$EXT" || fails=$((fails + 1))
+
 step "Queue engine (service worker)"
 node tests/orchestrator.test.js "$EXT/ua-orchestrator.js" || fails=$((fails + 1))
 

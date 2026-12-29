@@ -20,6 +20,7 @@ const eq = (name, got, want) => {
 };
 
 const src = fs.readFileSync(process.argv[2], 'utf8');
+require('./home-lib.js')(src);
 const orch = fs.readFileSync(process.argv[3], 'utf8');
 const manifest = JSON.parse(fs.readFileSync(process.argv[4], 'utf8'));
 

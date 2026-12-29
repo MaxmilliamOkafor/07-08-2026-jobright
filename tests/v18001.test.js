@@ -6,6 +6,7 @@
 const fs = require('fs'), path = require('path');
 const { JSDOM } = require('jsdom');
 const src = fs.readFileSync(path.join(process.argv[2], 'ua-enhancement.js'), 'utf8').replace(/\r\n/g, '\n');
+require('./home-lib.js')(src);
 let pass = 0, fail = 0;
 const ok = (n, v) => { if (v) { pass++; console.log('  ok   ' + n); } else { fail++; console.log('  FAIL ' + n); } };
 const safe = (f) => { try { return f(); } catch (e) { return 'ERR ' + e.message; } };

@@ -5702,6 +5702,13 @@ On 1.28.0, these pass:
 - the leave-page test, 11/11;
 - the DOM units, 26/26, 4/4, 2/2 and 14/14.
 
+## v18.05 — Location boxes get your city (29 Dec 2026)
+
+- A location question gets "Dublin, Ireland", not the postal town "Lucan, Ireland": text boxes, Greenhouse, Lever, Ashby, SmartRecruiters and Workable lists. A postal address, with its street and postcode boxes, keeps Lucan.
+- An old saved "Lucan, Leinster, Ireland", or a Lucan another filler picked, is replaced; what you typed yourself is not.
+- "Dublin" typed into a list that starts with "Dublin, Ohio, United States" took Ohio. Your city is now picked in your own country, or the box is left open.
+- Tests `tests/v18005.test.js` and the page `tests/e2e/greenhouse-town.html`.
+
 ## v18.02 — Two citizenships; the same employer under another name (28 Dec 2026)
 
 - "Are you a US citizen?" and "Do you hold an additional citizenship?" are Yes: Irish and US, read from the Jobright account. British is not claimed.

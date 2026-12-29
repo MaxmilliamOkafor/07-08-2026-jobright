@@ -1,0 +1,17 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Job Application for Engineer at Townco</title></head><body><h1>Engineer</h1><div class="job__location">Dublin, Ireland</div>
+<!-- v18.05: the list offers "Lucan, Ireland" and "Dublin, Ireland". PREPICK in the hash: another filler already picked Lucan. -->
+<form id="application-form">
+<div class="input-wrapper"><label for="first_name">First Name*</label><input id="first_name" type="text" aria-required="true" required></div>
+<div class="input-wrapper"><label for="last_name">Last Name*</label><input id="last_name" type="text" aria-required="true" required></div>
+<div class="input-wrapper"><label for="email">Email*</label><input id="email" type="text" aria-required="true" required></div>
+<div class="select__container"><label for="candidate-location" id="candidate-location-label">Location (City)*</label><div class="select-shell"><div class="select__control"><div class="select__value-container"><div id="sv"></div><input id="candidate-location" class="select__input" type="text" role="combobox" aria-required="true" aria-autocomplete="list" aria-controls="react-select-candidate-location-listbox"></div></div></div></div>
+<div class="input-wrapper"><label for="q1">Where are you currently based?*</label><input id="q1" type="text" aria-required="true" required></div>
+<button type="submit">Submit application</button></form>
+<script>
+const PL=['Lucan, Ontario, Canada','Lucan, Ireland','Lucan, County Dublin, Ireland','Dublin, Ohio, United States','Dublin, Ireland','Dublin, California, United States'];
+const i=document.getElementById('candidate-location'),sv=document.getElementById('sv');let l;window.__typed=[];
+const pick=(t)=>{sv.className='select__single-value';sv.textContent=t;i.value='';if(l)l.remove();l=null};
+i.addEventListener('input',()=>{if(l)l.remove();l=null;const v=i.value;if(!v)return;window.__typed.push(v);setTimeout(()=>{if(l)l.remove();l=document.createElement('div');l.id='react-select-candidate-location-listbox';l.className='select__menu';l.setAttribute('role','listbox');for(const t of PL.filter(x=>x.toLowerCase().startsWith(v.split(',')[0].trim().toLowerCase()))){const o=document.createElement('div');o.setAttribute('role','option');o.className='select__option';o.textContent=t;o.onclick=()=>pick(t);l.appendChild(o)}i.closest('.select-shell').appendChild(l)},300)});
+if(/prepick/.test(location.href))pick('Lucan, Ireland');
+document.querySelector('form').addEventListener('submit',(e)=>{e.preventDefault();if(!sv.textContent)return;const o={loc:sv.textContent,based:document.getElementById('q1').value,first:document.getElementById('first_name').value,typed:window.__typed};window.__submitted=o;console.log('SUBMITTED '+JSON.stringify(o));setTimeout(()=>{document.body.innerHTML='<h1>Thank you for applying</h1>'},1500)});
+</script></body></html>

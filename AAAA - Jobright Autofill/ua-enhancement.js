@@ -1380,6 +1380,43 @@
     }
     return '';
   }
+  /* v18.05 — where you live, as a form asks it (28 Dec 2026): a location question
+     gets the city, "Dublin, Ireland", not the postal town inside it ("Lucan").
+     A postal address, with its street and postcode boxes, keeps the town. */
+  const IE_CITIES = ['dublin', 'cork', 'galway', 'limerick', 'waterford'];
+  function homeCity(p) {
+    p = p || {};
+    const town = String(p.city || '').trim();
+    if (!town || !/^(ie|irl|ireland|republic of ireland|éire|eire)$/i.test(String(p.country || DEFAULTS.country || '').trim())) return town;
+    const named = [p.county, p.state, p.region].map((x) => String(x || '').replace(/^\s*(co\.?|county)\s+/i, '').trim()).find((x) => IE_CITIES.includes(x.toLowerCase()));
+    if (named) return named;
+    const c = irishCountyFor('Ireland', town);
+    return IE_CITIES.includes(c.toLowerCase()) ? c : town;
+  }
+  // "Lucan", "Lucan, Ireland", "Lucan, Leinster, Ireland": your home by its postal town, nothing else.
+  function isPostalTown(text, p) {
+    const town = String((p && p.city) || '').trim().toLowerCase(), home = homeCity(p).toLowerCase();
+    if (!town || town === home) return false;
+    const parts = String(text || '').toLowerCase().split(',').map((x) => x.replace(/^\s*(co\.?|county)\s+/, '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+    return parts.length > 0 && parts.length < 5 && parts[0] === town && parts.slice(1).every((x) => x === home || /^(ie|irl|ireland|republic of ireland|leinster|munster|connacht)$/.test(x));
+  }
+  // Does this page ask for a postal address in boxes of its own?
+  function postalForm() {
+    try {
+      let post = false, street = false;
+      for (const e of document.querySelectorAll('input,textarea')) {
+        if (/^(hidden|file|checkbox|radio|submit|button)$/i.test(e.type || '') || !isVisible(e)) continue;
+        const t = [e.labels && e.labels[0] && e.labels[0].textContent, e.getAttribute('aria-label'), e.name, e.id, e.placeholder].filter(Boolean).join(' ')
+          .replace(/([a-z])([A-Z0-9])/g, '$1 $2').toLowerCase().replace(/[^a-z0-9]+/g, ' ');
+        if (/\be ?mail\b/.test(t)) continue;
+        if (/\b(post ?code|postal( ?code)?|zip( ?code)?|eircode)\b/.test(t)) post = true;
+        else if (/\b(street|address)\b/.test(t)) street = true;
+        if (post && street) return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+  const cityBoxAnswer = (p) => (postalForm() ? String((p && p.city) || '') : homeCity(p));
   async function getProfile() {
     let p = (await st.get(SK.PROF)) || {};
     // Also check OptimHire candidate data, and Jobright's own profile underneath both.
@@ -1890,7 +1927,7 @@
      where it is part of an address people write (US, Canada, Australia). */
   function placeAnswer(p) {
     p = p || {};
-    const city = String(p.city || '').trim();
+    const city = homeCity(p);
     if (!city) return '';
     const st = String(p.state || p.region || '').trim();
     const co = String(p.country || DEFAULTS.country || '').trim();
@@ -1952,16 +1989,16 @@
     if (!yn && /^city$|\bcity\b|current.?city/.test(l)) {
       // SmartRecruiters uses "City, Region, Country" format for city fields
       if (/smartrecruiters/i.test(location.href) && p.city) {
-        return [p.city, p.state || p.region || '', p.country || DEFAULTS.country].filter(Boolean).join(', ');
+        return [homeCity(p), p.state || p.region || '', p.country || DEFAULTS.country].filter((x, i, a) => x && a.indexOf(x) === i).join(', ');
       }
-      return p.city || '';
+      return cityBoxAnswer(p);
     }
     // "state" was matching as a SUBSTRING of "statement" — a "Personal Statement" essay
     // field was getting the literal US-state value stuffed into it. Word-bounded now.
     // "Country/Region Code" (SuccessFactors) is the phone dial code, not a region.
     // v17.62: UK/IE forms say Town, County and Postcode (Current Vacancies left
     // County and Postcode empty until the job timed out).
-    if (/^town$|^town (or |and )?city$|^(home |current )?town$/.test(l)) return p.city || '';
+    if (/^town$|^town (or |and )?city$|^(home |current )?town$/.test(l)) return cityBoxAnswer(p);
     if (/\bcounty\b/.test(l) && !/country/.test(l)) return p.county || p.state || p.region || '';
     if (/\bstate\b|province|region/.test(l) && !/statement|country (region )?code/.test(l)) return p.state || '';
     if (/zip|postal|post ?code|\beircode\b/.test(l)) return p.postal_code || p.zip || p.postcode || '';
@@ -2138,7 +2175,7 @@
        with your address line 2 (a town name), and "unit" sits inside
        "opportunity" and "community". */
     if ((/address.?(line)?.*2/.test(l) || /\b(apt|suite|unit|apartment|floor|building)\b/.test(l)) && !looksLikeOpenQuestion(label)) return p.address_line_2 || '';
-    if (/city.*(state|region)|location.*(city|metro)|current.?location|based.?in/.test(l)) return /city.*(state|region)/.test(l) ? (p.city ? `${p.city}, ${p.state || ''}`.trim().replace(/,$/, '') : '') : placeAnswer(p);
+    if (/city.*(state|region)|location.*(city|metro)|current.?location|based.?in/.test(l)) return /city.*(state|region)/.test(l) ? (p.city ? [homeCity(p), p.state || ''].filter((x, i, a) => x && a.indexOf(x) === i).join(', ') : '') : placeAnswer(p);
     if (/notice.?period|how.*soon|days.?notice/.test(l)) return p.notice_period || DEFAULTS.notice;
     if (/visa.?status|immigration.?status|work.?status/.test(l)) return p.visa_status || DEFAULTS.authorized;
     if (/skills|technical.?skills|key.?skills/.test(l)) return p.skills || '';
@@ -2362,7 +2399,10 @@
     if (isSignatureDateBox(label, el)) return todayForField(el, 0);
     // v17.94 — "Where are you currently based and authorised to work?" wants a place, not Yes.
     if (el && /^(INPUT|TEXTAREA)$/.test(el.tagName) && !/^(radio|checkbox)$/i.test(el.type || '') && /^\W*where (are|do) you\b.{0,30}\b(based|located|live|living|reside|residing)\b/i.test(String(label || '')) && !isManualAnswer(label, el)) return placeAnswer(p);
-    return answerSuitsQuestion(guessFieldValueRaw(label, p, el), label, p);
+    const out = answerSuitsQuestion(guessFieldValueRaw(label, p, el), label, p);
+    // v18.05 — an old saved "Lucan, Leinster, Ireland" is your postal town: a location question gets the city.
+    if (typeof out === 'string' && isPostalTown(out, p) && !(el && userTouched(el)) && !postalForm() && !/address|street/i.test(String(label || ''))) return out.includes(',') || /locat/i.test(String(label || '')) ? placeAnswer(p) : homeCity(p);
+    return out;
   }
   function guessFieldValueRaw(label, p, el) {
     // Priority: saved responses → an EXACT learned answer (the user answered this very
@@ -3065,7 +3105,7 @@
     if (/\bdo you have an? (active )?(linkedin|github)( profile| account)?\s*(\?|\*|$)/.test(q)) return { topic: /linkedin/.test(q) ? 'linkedin' : 'github', settle: (p) => (String((/linkedin/.test(q) ? p.linkedin : p.github) || '').trim() ? 'yes' : 'ask') };
     {
       const at = /^\W*(?:are|do) you (?:currently )?(?:located|based|living|live|residing|reside) (?:in|within) (?:the )?([a-z .'-]{2,40}?)(?: area)?\s*(\?|\*|$)/.exec(q);
-      if (at) return { topic: 'lives:' + at[1].trim(), settle: (p) => (String(p.city || '').trim() && claimHas(at[1], String(p.city).toLowerCase().trim()) ? 'yes' : 'ask') };
+      if (at) return { topic: 'lives:' + at[1].trim(), settle: (p) => ([p.city, homeCity(p)].some((c) => String(c || '').trim() && claimHas(at[1], String(c).toLowerCase().trim())) ? 'yes' : 'ask') };
     }
 
     if (/\bdriv\w*(?:'s?)?\b[^?]{0,20}\blicen[cs]e|\blicen[cs]e\b[^?]{0,20}\bto drive\b/.test(q)) {
@@ -4009,12 +4049,17 @@
   const NOT_A_PLACE_RE = /\b(universit|institut|academy|hospital|campus)|\b(college|school|clinic|airport|station|hotel|church|cathedral|library|museum|stadium|park|mall|shopping|centre|center|office|building|tower|plaza|street|st\.|road|rd\.|avenue|ave\.|lane|drive|boulevard|square|ltd|limited|inc|llc|plc|gmbh|company|restaurant|bar|pub|cafe)\b/i;
   function pickPlaceSuggestion(items, value) {
     const parts = String(value || '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean);
-    const city = parts[0] || '', country = parts.length > 1 ? parts[parts.length - 1] : '';
-    let best = null, bestScore = -Infinity;
+    const city = parts[0] || '';
+    let country = parts.length > 1 ? parts[parts.length - 1] : '';
+    /* v18.05 — "Dublin" typed alone took the list's first Dublin: Ohio. Your own
+       city is always looked for in your own country. */
+    const me = _policyProfile || {};
+    if (city && city === homeCity(me).toLowerCase() && me.country) country = String(me.country).trim().toLowerCase();
+    let best = null, bestScore = -Infinity, bestAbroad = false;
     items.forEach((it, i) => {
       const t = (it.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
       if (!t) return;
-      let sc = -i * 0.01;                                   // keep the widget's order as a tie-break
+      let sc = -i * 0.01, abroad = false;                   // keep the widget's order as a tie-break
       if (city && t.includes(city)) sc += 2; else if (city) sc -= 3;
       if (city && t.startsWith(city)) sc += 3;
       // Exactly the town ("London, England…"), not something named after it ("London Bridge…").
@@ -4027,12 +4072,12 @@
         const last = t.split(',').pop().trim();
         const alias = { 'united kingdom': /^(uk|united kingdom|great britain|england|scotland|wales|northern ireland)$/, 'united states': /^(us|usa|united states( of america)?)$/, 'ireland': /^(ireland|republic of ireland|éire|eire)$/ }[country];
         const isCountry = /^(us|usa|united states( of america)?|canada|mexico|brazil|argentina|uk|united kingdom|great britain|england|scotland|wales|ireland|france|germany|spain|portugal|italy|netherlands|belgium|switzerland|austria|poland|sweden|norway|denmark|finland|india|china|japan|singapore|australia|new zealand|south africa|nigeria|united arab emirates|uae|israel)$/;
-        if (last && last !== country && isCountry.test(last) && !(alias && alias.test(last))) sc -= 5;
+        if (last && last !== country && isCountry.test(last) && !(alias && alias.test(last))) { sc -= 5; abroad = true; }
       }
       if (NOT_A_PLACE_RE.test(t.replace(city, ''))) sc -= 6;
-      if (sc > bestScore) { bestScore = sc; best = it; }
+      if (sc > bestScore) { bestScore = sc; best = it; bestAbroad = abroad; }
     });
-    return best || items[0] || null;
+    return bestAbroad ? null : best || items[0] || null;    // a town of that name abroad is not yours
   }
 
   async function commitAutocompleteOnce(el, value) {
@@ -4058,6 +4103,7 @@
       // Prefer Google Places suggestions.
       if (pac.length) {
         const best = pickPlaceSuggestion(pac, value);
+        if (!best) return false;
         scrollIfNeeded(best);
         realClick(best);
         await sleep(400);
@@ -4079,6 +4125,7 @@
       // Generic typeahead / react-select / listbox.
       if (generItems.length) {
         const match = pickPlaceSuggestion(generItems, value);
+        if (!match) return false;
         scrollIfNeeded(match);
         realClick(match);
         await sleep(300);
@@ -4115,8 +4162,9 @@
      suggestion, and a real place the candidate is in beats a blank required
      field that blocks the submit. */
   function locationQuery(p, cityOnly) {
-    const city = (p.city || '').trim();
-    const region = (p.state || p.region || '').trim();
+    const city = homeCity(p);
+    let region = (p.state || p.region || '').trim();
+    if (region.toLowerCase().replace(/^(co\.?|county)\s+/, '') === city.toLowerCase()) region = '';   // "Dublin, Ireland", not "Dublin, Dublin, Ireland"
     const country = (p.country || DEFAULTS.country || '').trim();
     if (city) return cityOnly ? [city, region].filter(Boolean).join(', ') : [city, region, country].filter(Boolean).join(', ');
     const loc = (p.location || '').trim();
@@ -4128,6 +4176,7 @@
 
   const _locRetries = new WeakMap();
   const _locPicked = new WeakSet();
+  const _townSwapped = new WeakSet();
   async function resolveLocationFields() {
     const p = await getProfile();
     if (!locationQuery(p, false)) return 0;
@@ -4138,7 +4187,16 @@
       // Lever's box belongs to leverLocation: retyping it here would clear the pick.
       .filter(el => isVisible(el) && isLocationField(el) && !el.matches('input.location-input[name="location"]'));
     let committed = 0;
+    const address = postalForm();
     for (const inp of inputs) {
+      /* v18.05 — Jobright's own filler picks your postal town ("Lucan, Ireland") from
+         the account. A location box gets the city instead, once, unless you typed it. */
+      const shown = isSelectSearchBox(inp) ? ((() => { const c = reactSelectControl(inp); const v = c && c.querySelector('[class*="single-value" i],[class*="singleValue" i]'); return v ? v.textContent : ''; })()) : inp.value;
+      if (!address && !userTouched(inp) && !_townSwapped.has(inp) && isPostalTown(shown, p)) {
+        _townSwapped.add(inp);
+        if (await commitAutocomplete(inp, locationQuery(p, /\bcity\b/i.test(getLabel(inp) || '')))) { committed++; _locPicked.add(inp); }
+        continue;
+      }
       /* v18.01 — a list that already shows its pick is answered. Its search box is
          always empty, so "Current Location: Ireland" was reopened on every pass. */
       if (isSelectSearchBox(inp) && hasFieldValue(inp)) continue;
@@ -6562,6 +6620,17 @@
          read. On a list ordered low to high the SAFE end is the top, never the
          bottom, so take the last option rather than the first. */
       if (!pick && real.length) pick = real[real.length - 1];
+    }
+
+    /* v18.05 — a list of places: your own city in your own country, or nothing.
+       "Dublin, Ohio, United States" stood first and was taken for Dublin. */
+    if (!pick && /\b(location|city|town|based|live|reside)\b/i.test(qFull)) {
+      const me = _policyProfile || {}, home = homeCity(me).toLowerCase(), land = String(me.country || '').trim().toLowerCase();
+      const same = home && land ? real.filter(o => { const ps = norm(comboText(o)).split(',').map(x => x.trim()); return ps.length > 1 && ps[0] === home; }) : [];
+      if (same.length) {
+        pick = pickPlaceSuggestion(same, home);
+        if (!pick) { try { escapeList(combo); } catch (_) {} if (typed) { try { nativeSet(typeBox, ''); } catch (_) {} } return false; }
+      }
     }
 
     // Salary bands, notice periods, education levels — see bestOptionIndex.
@@ -12008,7 +12077,7 @@
       '#last_name': p.last_name || p.lastName || '',
       '#email': p.email || '',
       '#phone': p.phone || '',
-      '#auto_complete_input': p.city ? `${p.city}, ${p.state || p.county || ''}, ${p.country || DEFAULTS.country}`.replace(/,\s*,/g, ',').replace(/,\s*$/, '') : '',
+      '#auto_complete_input': p.city ? locationQuery(p) : '',
     };
     for (const [sel, val] of Object.entries(ghFields)) {
       const el = $(sel);
@@ -12037,7 +12106,7 @@
       try { const v = JSON.parse(hidden.value || 'null'); return !!(v && (v.name || v.id)); } catch (_) { return !!String(hidden.value || '').trim(); }
     };
     if (picked()) return false;
-    const city = String(p.city || '').trim();
+    const city = homeCity(p);
     const queries = [...new Set([locationQuery(p, true), city, locationQuery(p)].filter(Boolean))];
     for (const q of queries) {
       try { el.focus({ preventScroll: true }); } catch (_) {}
@@ -12053,7 +12122,8 @@
       if (!rows.length) continue;
       const want = (city || q).toLowerCase();
       // The town itself, not a landmark that starts with its name ("London Bridge").
-      const row = pickPlaceSuggestion(rows, [p.city, p.state, p.country].filter(Boolean).join(', ') || want) || rows[0];
+      const row = pickPlaceSuggestion(rows, [city, p.state, p.country].filter(Boolean).join(', ') || want);
+      if (!row) continue;
       triggerMouse(row);
       realClick(row);
       await sleep(scaled(500, 250));
@@ -12127,7 +12197,7 @@
       return isVisible(el) && !el.value?.trim() && !isYesNoLocationQuestion(l) && /where.*(located|live|based)|current.?location|location/i.test(l);
     });
     for (const loc of locInputs) {
-      const locVal = p.city ? `${p.city}, ${p.state || p.country || ''}`.trim().replace(/,$/, '') : '';
+      const locVal = p.city ? placeAnswer(p) : '';
       if (locVal) { loc.focus({ preventScroll: true }); nativeSet(loc, locVal); }
     }
 
@@ -12209,7 +12279,7 @@
       '#Email,input[id*="Email"],input[id*="email"]': p.email || '',
       '#PhoneNumber,input[id*="Phone"],input[id*="phone"]': p.phone || '',
       'input[id*="Address"],input[id*="Street"]': p.address || '',
-      'input[id*="City"]': p.city || '',
+      'input[id*="City"]': cityBoxAnswer(p),
       'input[id*="ZipCode"],input[id*="PostalCode"]': p.postal_code || p.zip || '',
     };
     for (const [sels, val] of Object.entries(taleoFields)) {
@@ -12261,7 +12331,7 @@
       'input[name="email"],input[id*="email"]': p.email || '',
       'input[name="phone"],input[id*="phone"]': p.phone || '',
       'input[name="address"],input[id*="address"]': p.address || '',
-      'input[name="city"],input[id*="city"]': p.city || '',
+      'input[name="city"],input[id*="city"]': cityBoxAnswer(p),
       'input[name="linkedIn"],input[id*="linkedin"]': p.linkedin_profile_url || p.linkedin || '',
     };
     for (const [sels, val] of Object.entries(jvFields)) {
@@ -12356,7 +12426,7 @@
       'input[data-ui="email"],input[name="email"],input[type="email"]': p.email || '',
       'input[data-ui="phone"],input[name="phone"],input[type="tel"]': p.phone || '',
       'input[data-ui="address"],input[name="address"],input[aria-label*="Address" i]': p.address || p.city || '',
-      'input[data-ui="city"],input[name="city"],input[aria-label*="City" i]': p.city || '',
+      'input[data-ui="city"],input[name="city"],input[aria-label*="City" i]': cityBoxAnswer(p),
       'input[name="region"],input[aria-label*="State" i],input[aria-label*="Estado" i]': p.state || p.region || '',
       'textarea[data-ui="cover_letter"],textarea[name="cover_letter"],textarea[aria-label*="cover" i]': p.cover_letter || defaultCover(p),
     };
@@ -12657,7 +12727,7 @@
       'input[id*="email"],input[name*="email"],input[type="email"]': p.email || '',
       'input[id*="phone"],input[name*="phone"],input[type="tel"]': p.phone || '',
       'input[id*="address"],input[name*="address"]': p.address || '',
-      'input[id*="city"],input[name*="city"]': p.city || '',
+      'input[id*="city"],input[name*="city"]': cityBoxAnswer(p),
       'input[id*="zip"],input[id*="postal"],input[name*="zip"]': p.postal_code || p.zip || '',
     };
     for (const [sels, val] of Object.entries(adpFields)) {
@@ -12866,7 +12936,7 @@
       '#email,input[name="email"]': p.email || '',
       '#phone,input[name="phone"]': p.phone || '',
       '#address,input[name="address"]': p.address || '',
-      '#city,input[name="city"]': p.city || '',
+      '#city,input[name="city"]': cityBoxAnswer(p),
       '#linkedin_url,input[name*="linkedin"]': p.linkedin_profile_url || p.linkedin || '',
       '#eeo_gender,select[name="eeo_gender"]': p.gender || DEFAULTS.gender,
       '#eeo_race,select[name="eeo_race"]': p.ethnicity || p.race || DEFAULTS.ethnicity,
@@ -19053,7 +19123,7 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
   }
   // Wordings of your location for a place search, most specific that works first.
   function srLocationQueries(p) {
-    const city = String(p.city || '').trim();
+    const city = homeCity(p);
     const region = String(p.state || p.region || '').trim();
     const country = String(p.country || DEFAULTS.country || '').trim();
     const same = (a, b) => a && b && a.toLowerCase() === b.toLowerCase();
@@ -19130,7 +19200,7 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
       }
     }
 
-    const loc = p.city ? [p.city, p.state || p.region || '', p.country || DEFAULTS.country].filter(Boolean).join(', ') : '';
+    const loc = p.city ? locationQuery(p) : '';
     const byName = {
       firstName: p.first_name || p.firstName || '',
       lastName: p.last_name || p.lastName || '',
@@ -19190,7 +19260,7 @@ html[data-ua-auto="1"] [class*="paywall"],html[data-ua-auto="1"] [class*="upgrad
         const combos = deepQueryAll('spl-input[id="location"],spl-autocomplete,[role="combobox"]').filter(isVisible);
         const locCombo = combos.find(c => /locat|city|where.*(live|based)/i.test(
           (c.id || '') + ' ' + (c.getAttribute('name') || '') + ' ' + (c.getAttribute('aria-label') || '') + ' ' + (getLabel(c) || ''))) || null;
-        if (locCombo) await splPickOption(locCombo, p.city || loc);
+        if (locCombo) await splPickOption(locCombo, homeCity(p) || loc);
       }
 
       // Every remaining combobox: answer from the bank, else take the first real option
