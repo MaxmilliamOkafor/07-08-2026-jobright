@@ -5702,6 +5702,14 @@ On 1.28.0, these pass:
 - the leave-page test, 11/11;
 - the DOM units, 26/26, 4/4, 2/2 and 14/14.
 
+## v18.10 — Your own school, not one that shares a word (29 Dec 2026)
+
+- A long school list (Greenhouse) opens on its first hundred names. When yours was not among them, the word
+  match could take another "... College". It now searches the list for your school, takes the list's own "Other" when
+  it is not there, and else leaves the box blank. A second school box takes your second school.
+- "Discipline" is answered like "Field of study".
+- Test `tests/v18010.test.js`.
+
 ## v18.09 — No made-up referrer, and the letter in its own box (29 Dec 2026)
 
 - "If you were referred by a current employee or client, please include their name" stays blank unless your

@@ -2037,7 +2037,7 @@
     // and stuffing the literal string "Bachelor's" into them — dropped; a genuine
     // degree field is virtually always labeled with the word "degree" itself.
     if (/\bdegree\b/.test(l)) return p.degree || "Bachelor's";
-    if (/major|field.?of.?study|concentration/.test(l)) return p.major || '';
+    if (/major|field.?of.?study|concentration|^\s*discipline\b/.test(l)) return p.major || p.field_of_study || '';
     if (/gpa|grade.?point/.test(l)) return p.gpa || '';
     if (/graduation|grad.?date|grad.?year/.test(l)) return p.graduation_year || p.grad_year || '';
     // Excluded "position/title APPLIED FOR" (that's the JOB's title, not the
@@ -6514,6 +6514,41 @@
     }
     el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true, composed: true }));
   }
+  /* v18.10 — a long school list opens on its first hundred names. Yours was not among them, and the word
+     match took another "... College". Your school by name, else the list's own "Other", else blank. */
+  const SCHOOL_LIST_RE = /^(name of (the |your )?)?(school|university|college|institution)( name)?( ?(\/|or|&|,) ?(school|university|college|institution))*[\s*✱:?]*$/i;
+  function schoolIndex(texts, name) {
+    const n = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().replace(/^the /, '');
+    return n(name) ? texts.findIndex((t) => n(t) === n(name)) : -1;
+  }
+  async function pickSchoolOption(combo, typeBox, wanted, optionsNow, shown) {
+    let name = String(wanted || '').trim();
+    try {
+      const nth = +((/--(\d+)$/.exec((typeBox && typeBox.id) || combo.id || '') || [0, 0])[1]);
+      const list = (((await getProfile()) || {}).education || []).map((e) => e && e.school).filter(Boolean);
+      name = nth && !list[nth] ? '' : list[nth] || name;
+    } catch (_) {}
+    if (!name) { try { escapeList(combo); } catch (_) {} return false; }
+    const find = (opts, q) => (q === 'Other' ? opts.find((o) => PICK_OTHER_RE.test(comboText(o))) : opts[schoolIndex(opts.map(comboText), q)]) || null;
+    let pick = null;
+    for (const q of [name, 'Other']) {
+      pick = find(shown, q);
+      if (!pick && typeBox) {
+        try { typeBox.focus({ preventScroll: true }); nativeSet(typeBox, q); } catch (_) {}
+        await waitUntil(() => { if (typeBox.getAttribute('aria-expanded') === 'false') triggerMouse(combo); return !!(pick = find(optionsNow(), q)); }, 4000, 400);
+      }
+      if (pick) break;
+    }
+    if (pick) {
+      const t = comboText(pick);
+      triggerMouse(pick); await sleep(350);
+      if (!comboHasValue(combo)) await commitByKeyboard(combo, pick);
+      if (comboHasValue(combo)) { LOG('School set to "' + String(t).slice(0, 60) + '"'); return true; }
+    }
+    try { escapeList(combo); } catch (_) {}
+    if (typeBox) { try { nativeSet(typeBox, ''); } catch (_) {} }
+    return false;
+  }
   async function commitCustomDropdown(combo, wanted, required) {
     if (!combo || comboHasValue(combo)) return false;
     const want = String(wanted == null ? '' : wanted).replace(/\s+/g, ' ').trim().toLowerCase();
@@ -6568,6 +6603,7 @@
       await sleep(450);
       opts = optionsNow();
     }
+    if (SCHOOL_LIST_RE.test(comboQuestion(combo).replace(/\s+/g, ' ').trim())) return pickSchoolOption(combo, typeBox, wanted, optionsNow, opts);
     // Typeahead: many comboboxes only render options once you type. The whole
     // answer first, then its first real word ("Black or African American" →
     // "black"), then nothing at all (the full list); a demographic question
