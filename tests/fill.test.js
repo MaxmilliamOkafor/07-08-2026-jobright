@@ -1600,7 +1600,7 @@ eq('the option sharing the most words wins, not the first one touched',
   eq('and with nothing genuinely matching it declines rather than guessing', pick, null);
 }
 eq('a demographic question with no match still declines rather than inventing',
-  /pick = real\.find\(o => \/prefer not\|decline\|do not wish\|not to say\/i\.test\(comboText\(o\)\)\);/.test(combo), true);
+  /pick = real\.find\(o => \/[^\n]*\(\?:prefer not\|decline\|do not wish\|not to say\)\/i\.test\(comboText\(o\)\)\);/.test(combo), true);
 
 eq('a click that did not take is followed by the keyboard',
   /if \(!comboHasValue\(combo\)\) \{ await commitByKeyboard\(combo, pick\); \}/.test(combo), true);
@@ -4189,7 +4189,8 @@ console.log('v17.51: "Application Submitted" ends the job and opens the next one
 {
   const eng = fs.readFileSync(path.join(path.dirname(process.argv[2]), 'ua-wd-engine.js'), 'utf8');
   const rxSrc = eng.slice(eng.indexOf('  var rx = '), eng.indexOf('\n', eng.indexOf('  var rx = ')));
-  const dec = new Function(rxSrc + '\n' + eng.slice(eng.indexOf('  var DECLINE_RX = '), eng.indexOf(']);', eng.indexOf('  var DECLINE_RX = ')) + 3) + '\nreturn DECLINE_RX;')();
+  const sn = eng.slice(eng.indexOf('  var saysNothing = '), eng.indexOf('\n', eng.indexOf('  var saysNothing = ')));
+  const dec = new Function(rxSrc + '\n' + sn + '\n' + eng.slice(eng.indexOf('  var DECLINE_RX = '), eng.indexOf(']));', eng.indexOf('  var DECLINE_RX = ')) + 4) + '\nreturn DECLINE_RX;')();
   eq('Huntington: "I don’t wish to answer" (curly apostrophe) is the decline option', dec.test('I don’t wish to answer'), true);
   eq('…so are "I don’t want to answer", "Not Declared", "Undisclosed"', ['I don’t want to answer', 'Not Declared', 'Undisclosed'].every((t) => dec.test(t)), true);
   eq('…but a real answer is not', ['Male', 'Yes, I am a veteran', 'I am not a protected veteran'].some((t) => dec.test(t)), false);

@@ -5702,6 +5702,13 @@ On 1.28.0, these pass:
 - the leave-page test, 11/11;
 - the DOM units, 26/26, 4/4, 2/2 and 14/14.
 
+## v18.08 — A claim is not a way of not answering (29 Dec 2026)
+
+- "I am a protected veteran, but I choose not to self-identify the classifications" says you are one. It was
+  taken as the "prefer not to say" choice because it holds the words "choose not". Now only a choice that
+  claims nothing is used, on Workday and on every other form.
+- Test `tests/v18008.test.js`.
+
 ## v18.07 — Every citizenship, and no birth place from the address (29 Dec 2026)
 
 - "Select your citizenship(s) (both present and past)" was left empty (Isar Aerospace, Greenhouse): a list that takes several gets Irish, US and British.

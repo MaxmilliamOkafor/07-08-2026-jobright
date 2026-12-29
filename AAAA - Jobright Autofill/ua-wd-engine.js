@@ -2,6 +2,9 @@
 (() => {
   // src/workday/i18n.ts
   var rx = (parts, flags = "iu") => new RegExp(parts.join("|"), flags);
+  // A choice that opens by saying it is so ("I am a protected veteran, but I choose not to self-identify the
+  // classifications") is a claim, not a way of not answering (Pinpoint, 29 Dec 2026).
+  var saysNothing = (re) => new RegExp("^(?!\\s*(?:yes\\b|i(?:['’]| a)m an?\\s|i have an?\\s|i identify as\\s|i belong\\s))[\\s\\S]*?(?:" + re.source + ")", re.flags);
   var SUBMIT_RX = rx([
     "submit",
     "send application",
@@ -258,7 +261,7 @@
     australia: ["australien", "australie", "austrália", "australië", "オーストラリア", "澳大利亚"],
     singapore: ["singapur", "singapour", "cingapura", "シンガポール", "新加坡"]
   };
-  var DECLINE_RX = rx([
+  var DECLINE_RX = saysNothing(rx([
     "decline",
     "not wish",
     "prefer not",
@@ -301,7 +304,7 @@
     "回答を控え",
     "不愿",
     "不想回答"
-  ]);
+  ]));
   var Q = {
     sponsorship: rx(["sponsor", "visa", "work permit", "immigration", "arbeitserlaubnis", "visum", "aufenthaltstitel", "parrainage", "permis de travail", "patrocinio", "permiso de trabajo", "patrocínio", "autorização de trabalho", "sponsorizzazione", "permesso di lavoro", "werkvergunning", "pozwolenie na pracę", "ビザ", "签证"]),
     authorized: rx(["authori[sz]ed", "eligible to work", "right to work", "legally (able|permitted|entitled)", "work in .* without", "berechtigt", "arbeitsberechtigung", "arbeiten zu dürfen", "autorisé", "droit de travailler", "autorizad[oa]", "derecho a trabajar", "permiso legal", "autorizzat[oa]", "diritto di lavorare", "bevoegd", "recht om te werken", "uprawnion", "prawo do pracy", "就労資格", "工作许可", "合法工作"]),

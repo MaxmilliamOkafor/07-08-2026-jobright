@@ -4340,7 +4340,7 @@
   // reading each option's polarity, so a NO decision correctly clicks the "Does not
   // require…" option instead of guessing (or picking the first = wrong).
   function isDeclineOption(text) {
-    return /prefer not|do(es)? ?n['’]?t wish|do not wish|\bdecline\b|choose not|not to (answer|say|disclose|identify)|rather not/i.test(text || '');
+    return /^(?!\s*(?:yes\b|i(?:['’]| a)m an?\s|i have an?\s|i identify as\s|i belong\s))[\s\S]*?(?:prefer not|do(es)? ?n['’]?t wish|do not wish|\bdecline\b|choose not|not to (answer|say|disclose|identify)|rather not)/i.test(text || '');
   }
   // -1 = negative/negated premise ("does not require", "no", "not authorized"),
   // +1 = affirmative ("requires", "yes", "I am authorized"), 0 = neutral/unknown.
@@ -5066,7 +5066,7 @@
           if (bi >= 0 && el.options[bi] && el.options[bi].value) opt = el.options[bi];
         }
         if (!opt && /gender|disability|veteran|race|ethnic|sex\b/i.test(lbl || ''))
-          opt = opts.find(o => /prefer not|decline|not to/i.test(o.text));
+          opt = opts.find(o => /^(?!\s*(?:yes\b|i(?:['’]| a)m an?\s|i have an?\s|i identify as\s|i belong\s))[\s\S]*?(?:prefer not|decline|not to)/i.test(o.text));
         // "What is your current status with <employer>?" — you are an outside
         // applicant: the option that says so, never one that claims a tie.
         if (!opt && PRIOR_TIE_Q_RE.test(lbl || '')) opt = opts.find(o => NO_PRIOR_TIE_OPTION_RE.test(o.text));
@@ -6710,7 +6710,7 @@
     // Demographic questions: never invent a specific answer — decline instead.
     const label = norm(getLabel(combo) || '');
     if (!pick && /gender|disability|veteran|race|ethnic|sex\b/.test(label)) {
-      pick = real.find(o => /prefer not|decline|do not wish|not to say/i.test(comboText(o)));
+      pick = real.find(o => /^(?!\s*(?:yes\b|i(?:['’]| a)m an?\s|i have an?\s|i identify as\s|i belong\s))[\s\S]*?(?:prefer not|decline|do not wish|not to say)/i.test(comboText(o)));
     }
     // Last resort, and ONLY for a required field: an empty required dropdown
     // blocks submission outright, so any sane option beats leaving it blank.
@@ -7616,7 +7616,7 @@
       // where guessValue already returned the generic "Prefer not to say" default and
       // it simply doesn't match the site's own wording), prefer a genuine "decline to
       // answer" style option over guessing a SPECIFIC demographic value.
-      if (!opt && isEEO) opt = opts.find(o => /prefer not|decline|not to|do not|don.t wish/i.test(o.text));
+      if (!opt && isEEO) opt = opts.find(o => /^(?!\s*(?:yes\b|i(?:['’]| a)m an?\s|i have an?\s|i identify as\s|i belong\s))[\s\S]*?(?:prefer not|decline|not to|do not|don.t wish)/i.test(o.text));
       if (!opt && !isEEO) opt = choiceByMeaning(sel, lbl, p);
       if (!opt) opt = unsaidOption(sel.options, o => o.text, lbl);
       if (opt) { setSelectValue(sel, opt.value); filled++; }
@@ -11184,6 +11184,9 @@
      which are replaced with the profile's own history. */
   const WD_FF = '[data-automation-id^="formField-"]';
   const wdRx = (parts) => new RegExp(parts.join('|'), 'iu');
+  // A choice that opens by saying it is so ("I am a protected veteran, but I choose not to self-identify the
+  // classifications") is a claim, not a way of not answering (Pinpoint, 29 Dec 2026).
+  const saysNothing = (re) => new RegExp("^(?!\\s*(?:yes\\b|i(?:['’]| a)m an?\\s|i have an?\\s|i identify as\\s|i belong\\s))[\\s\\S]*?(?:" + re.source + ")", re.flags);
   const WD_STEP_PATTERNS = [
     [wdRx(['self.?identif', 'disabilit', 'selbstidentifi', 'behinderung', 'auto-?identification', 'autoidentificaci', 'discapacidad', 'autoidentifica', 'deficiência', 'disabilità', 'zelfidentificatie', 'niepełnosprawn']), 'selfIdentify'],
     [wdRx(['voluntary', 'disclosure', 'equal (employment )?opportunit', '\\beeo\\b', 'freiwillige angaben', 'chancengleichheit', 'informations facultatives', 'déclarations volontaires', 'divulgaciones voluntarias', 'información voluntaria', 'divulgações voluntárias', 'informações voluntárias', 'dichiarazioni volontarie', 'informazioni facoltative', 'vrijwillige', 'dobrowolne']), 'voluntary'],
@@ -11194,9 +11197,9 @@
   ];
   const WD_ADD_RX = wdRx(['^add( another)?$', '^hinzufügen$', '^weitere hinzufügen$', '^ajouter$', '^ajouter un(e)? autre$', '^(añadir|agregar)( otro| otra)?$', '^adicionar( outro| outra)?$', '^aggiungi( altro| altra)?$', '^toevoegen$', '^nog een toevoegen$', '^dodaj( kolejny| następny)?$']);
   const WD_DELETE_RX = wdRx(['^(delete|remove)$', '^(löschen|entfernen)$', '^supprimer$', '^(eliminar|borrar|quitar)$', '^(excluir|remover)$', '^(elimina|rimuovi)$', '^verwijderen$', '^usuń$']);
-  const WD_DECLINE_RX = wdRx(['decline', 'not wish', 'prefer not', "don'?t wish", 'do not want', 'choose not', 'not to (answer|disclose|self.?identify)', 'rather not',
+  const WD_DECLINE_RX = saysNothing(wdRx(['decline', 'not wish', 'prefer not', "don'?t wish", 'do not want', 'choose not', 'not to (answer|disclose|self.?identify)', 'rather not',
     'keine angabe', 'möchte (ich )?(keine angabe|nicht|das nicht)', 'nicht angeben', 'ohne angabe', 'ne (souhaite|veux|désire) pas', 'préfère ne pas', 'ne pas (répondre|divulguer)',
-    'prefiero no', 'no deseo', 'no quiero', 'prefiro não', 'não desejo', 'não quero', 'preferisco non', 'non desidero', 'non voglio', 'liever niet', 'niet (beantwoorden|opgeven)', 'wolę nie', 'nie chcę', 'odmawiam']);
+    'prefiero no', 'no deseo', 'no quiero', 'prefiro não', 'não desejo', 'não quero', 'preferisco non', 'non desidero', 'non voglio', 'liever niet', 'niet (beantwoorden|opgeven)', 'wolę nie', 'nie chcę', 'odmawiam']));
   // Workday's ids are the same in every locale; the questions are not.
   const WD_Q = {
     sponsorship: wdRx(['sponsor', '\\bvisa', 'work permit', 'immigration', 'arbeitserlaubnis', 'visum', 'aufenthaltstitel', 'parrainage', 'permis de travail', 'patrocinio', 'permiso de trabajo', 'patrocínio', 'autorização de trabalho', 'sponsorizzazione', 'permesso di lavoro', 'werkvergunning', 'pozwolenie na pracę']),
@@ -13023,7 +13026,7 @@
         const el = $(sel.trim());
         if (!el || hasFieldValue(el)) continue;
         if (el.tagName === 'SELECT') {
-          const opt = optionByText($$('option', el), val) || $$('option', el).find(o => /prefer not|decline|not wish|not to (say|answer|disclose)/i.test(o.text));
+          const opt = optionByText($$('option', el), val) || $$('option', el).find(o => /^(?!\s*(?:yes\b|i(?:['’]| a)m an?\s|i have an?\s|i identify as\s|i belong\s))[\s\S]*?(?:prefer not|decline|not wish|not to (say|answer|disclose))/i.test(o.text));
           if (opt) { setSelectValue(el, opt.value); }
         } else { el.focus({ preventScroll: true }); nativeSet(el, val); }
         await sleep(80);
@@ -13624,7 +13627,7 @@
       const real = Array.from(el.options).filter((o) => o.value !== '' && !PLACEHOLDER_OPT_RE.test(o.text));
       // A required diversity question: decline, never a specific identity.
       if (bi < 0 && /gender|race|ethnic|veteran|disabilit|sexual|pronoun/i.test(label)) {
-        const d = real.find((o) => /prefer not|decline|not to (say|disclose|answer)|do not wish|don.t wish/i.test(o.text));
+        const d = real.find((o) => /^(?!\s*(?:yes\b|i(?:['’]| a)m an?\s|i have an?\s|i identify as\s|i belong\s))[\s\S]*?(?:prefer not|decline|not to (say|disclose|answer)|do not wish|don.t wish)/i.test(o.text));
         if (d) bi = d.index;
       }
       const opt = bi >= 0 ? el.options[bi] : null;
