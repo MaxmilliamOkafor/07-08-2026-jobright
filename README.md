@@ -5702,6 +5702,12 @@ On 1.28.0, these pass:
 - the leave-page test, 11/11;
 - the DOM units, 26/26, 4/4, 2/2 and 14/14.
 
+## v18.11 — Bound by no agreement (29 Dec 2026)
+
+- Every wording of "are you bound by a confidentiality, patent, non-compete... agreement?" is answered No, and
+  "are you free from any...?" Yes. Being asked to sign one is a separate question and is unchanged.
+- Test `tests/v18011.test.js`.
+
 ## v18.10 — Your own school, not one that shares a word (29 Dec 2026)
 
 - A long school list (Greenhouse) opens on its first hundred names. When yours was not among them, the word

@@ -3834,6 +3834,7 @@ console.log('v17.35: Ashby name / Yes-No buttons / picked location, Lever radios
       const document = { title: 'Research Engineer - Anthropic', querySelector: () => null, querySelectorAll: () => [] };
       const DEFAULTS = { years: '9', why: 'I admire the company culture and the opportunity to make a meaningful impact.', country: 'United Kingdom', cover: 'c', howHeard: 'LinkedIn', salary: '1' };
       ${body('isYesNoLocationQuestion')}
+      ${body('agreementAsks')} ${body('agreementAnswer')}
       const exportFollowUpNA = () => false;
       const pastJobAnswer = () => null;
       ${src.slice(shapeStart, shapeEnd)}

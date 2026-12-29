@@ -1944,6 +1944,7 @@
      place your own profile states is given. */
   const BIRTH_PLACE_RE = /\b(country|city|town|place|state|county|region) of (your )?birth\b|\bbirth ?(country|place|city|town)\b|\b(where|(which|what) (country|city|town)) (were|was) you born\b/i;
   function guessValue(label, p) {
+    { const a = agreementAnswer(label, p); if (a) return a === 'yes' ? 'Yes' : 'No'; }
     // Trimmed: "Name*" became "name " and missed ^name$ — Ashby's required
     // full-name box was left empty and the form could never be sent.
     const l = (label || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -3022,6 +3023,29 @@
   }
 
   /* ── v17.93 claims begin ── */
+  // Your own answer, 29 Dec 2026: you are not bound by any confidentiality, patent, non-compete or
+  // similar agreement. 'held' = the question asks whether you are bound by one, 'free' = whether you
+  // are free of them, '' = anything else (being asked to SIGN one is another question).
+  function agreementAsks(question) {
+    const q = String(question || '').toLowerCase().replace(/[\u2019']/g, '').replace(/[^a-z0-9?]+/g, ' ').trim();
+    if (!q || /^if\b/.test(q)) return '';
+    const strong = /\bnon ?(compet\w*|solicit\w*)\b|\brestrictive covenants?\b|\bgarden leave\b|\bpost ?employment (restriction|obligation|covenant)s?\b/.test(q);
+    const paper = /\b(agreements?|clauses?|covenants?|undertakings?|obligations?|contracts?|restrictions?|ndas?)\b/.test(q);
+    const topic = /\b(ndas?|non ?disclosure|confidentiality|secrecy|trade secrets?|patents?|inventions?|intellectual property)\b/.test(q);
+    const limits = paper && /\b((current|former|previous|past|prior|another|other|any|third) (or (current|former|previous|past|prior) )?(employers?|compan(y|ies)|organi[sz]ations?|part(y|ies)))\b/.test(q) &&
+      /\b(restrict|prevent|limit|prohibit|impair|interfere|affect|conflict)(s|ed|ing)?\b/.test(q);
+    if (!strong && !(topic && paper) && !limits) return '';
+    if (/\b(sponsor\w*|visas?|work permit|right to work|authori[sz]\w*|experience|experienced|familiar\w*|knowledge|relatives?|holidays?|vacations?|exclude|prior inventions?)\b/.test(q)) return '';
+    if (/\b(free (from|of)|not (currently |presently )?(bound|subject|(a )?party|restricted|under)|do not have any)\b/.test(q)) return /\bor (are |am )?not\b/.test(q) ? '' : 'free';
+    if (/\b(willing|willingness|prepared|happy|comfortable|agree|consent|acknowledge|understand|have (you )?read|accept|able to sign|required to sign|sign (a|an|our|the|this))\b|^(would|will|can|could) you\b/.test(q)) return '';
+    return /\b(bound|subject to|part(y|ies) to|signed|agreed to|entered into|under|restricted|restrict you|have|hold|covered by|obligated|obliged)\b/.test(q) ? 'held' : '';
+  }
+  function agreementAnswer(question, p) {
+    const k = agreementAsks(question);
+    if (!k) return '';
+    const bound = /^\s*(yes|true)\b/i.test(String((p && p.non_compete) || ''));
+    return (k === 'held') === bound ? 'yes' : 'no';
+  }
   /* A Yes that states a FACT about you — a degree, a certificate, a licence, a
      clearance, a citizenship, a language, experience with a named tool — is
      given only when your profile shows it. The decider used to end in "Yes to
@@ -3393,6 +3417,7 @@
   function determineYesNo(questionText) {
     const q = questionText.toLowerCase();
     if (FUTURE_JOBS_RE.test(q)) return 'no';
+    { const a = agreementAnswer(q, _policyProfile); if (a) return a; }
     // Your fixed knockout answers first (AWS certification, years thresholds).
     { const pol = knockoutPolicy(q, _policyProfile); if (pol === 'yes' || pol === 'no') return pol; }
     /* v17.68 — your answer (14 Nov 2026): "Are you currently interviewing or
