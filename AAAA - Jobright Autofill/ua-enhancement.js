@@ -2086,6 +2086,9 @@
     if (/why.*(compan|role|want|interest|position|join|work (here|with us|for us|at))/.test(l) ||
         ((/^\s*why\s+[\w&.' -]{2,40}\?\s*\*?\s*$/i.test(String(label || '')) || /^why [a-z0-9&'-]+( [a-z0-9&'-]+){0,2}$/.test(l)) &&
           !/^why (are|do|did|is|should|would|have|were|was|not|you)\b/.test(l))) return whyAnswer();
+    /* v18.05 — "What about Motive makes it an appealing place to work?" is "why us?" in
+       other words; it went out as "N/A" (Motive on Greenhouse, live). */
+    if (/^what\b.{0,80}\b(appeal(s|ing)?|attract(s|ed|ive)?|excites?|interests you|interested you|draws? you|drew you)\b/.test(l) && !/\b(hobb|outside (of )?work|salary|package|benefits)\b/.test(l)) return whyAnswer();
     if (/how.*hear|where.*(find|learn|discover)|source|referred/.test(l)) return DEFAULTS.howHeard;
     // The PROFILE first. These two returned the defaults outright and the rules
     // further down that read the profile were never reached — a "1 month"
@@ -2149,7 +2152,8 @@
     if (/terminated|dismissed|discharged|suspended.*(employ|job)|debarred|pending.*charge/.test(l)) return 'No';
     if (/\bage\b|18.*years|over.*18|at.*least.*18/.test(l)) return 'Yes';
     if (/agree|acknowledge|certif|attest|confirm|consent/.test(l)) return 'Yes';
-    if (/please.?specify|other.?please/.test(l)) return p.city || p.state || '';
+    // v18.05 — "If you selected 'Employee Referral' or 'Other', could you please specify?" got your town.
+    if (/please.?specify|other.?please/.test(l)) return '';
     // v17.62: "Where did you hear about this job?" (Jobvite) matched no rule;
     // it only ever got an answer from the first-option fallback, now removed.
     if (/hear.?about.*position|referral.?source|(how|where) did you (first )?(hear|find out|learn|come across)|hear about (this|the|us|our)|how did you find (this|the|us|our)/.test(l)) return p.how_heard || p.howHeard || DEFAULTS.howHeard;
@@ -12110,7 +12114,11 @@
     const queries = [...new Set([locationQuery(p, true), city, locationQuery(p)].filter(Boolean))];
     for (const q of queries) {
       try { el.focus({ preventScroll: true }); } catch (_) {}
-      nativeSet(el, q);
+      /* v18.05 — set without the change / blur events nativeSet adds: Lever empties the box
+         when it loses focus, and searches half a second after the keydown. The search
+         never ran and a required location stayed empty. */
+      try { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, q); } catch (_) { el.value = q; }
+      el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
       // Lever searches on key events, not on the value alone.
       for (const t of ['keydown', 'keyup']) { try { el.dispatchEvent(new KeyboardEvent(t, { key: q.slice(-1), bubbles: true, composed: true })); } catch (_) {} }
       let rows = [];

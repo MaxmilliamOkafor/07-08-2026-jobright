@@ -21,4 +21,14 @@ eq('a county without a city of that name keeps the town', run('homeCity', { city
 eq('elsewhere nothing changes', run('homeCity', { city: 'Croydon', county: 'London', country: 'United Kingdom' }) + '|' + run('locationQuery', { city: 'Austin', state: 'Texas', country: 'United States' }), 'Croydon|Austin, Texas, United States');
 for (const t of ['Lucan', 'Lucan, Ireland', 'Lucan, Leinster, Ireland', 'Lucan, County Dublin, Ireland']) eq('"' + t + '" is your postal town', run('isPostalTown', t, me), true);
 for (const t of ['Lucan, Ontario, Canada', 'Dublin, Ireland', 'Lucan Demesne is a park', '21 Test Road, Lucan']) eq('"' + t + '" is not', run('isPostalTown', t, me), false);
+{ // "why us?" in other words
+  const m = src.match(/if \((\/\^what\\b\.\{0,80\}.*?)\) return whyAnswer\(\);/), t = m ? new Function('l', 'return ' + m[1] + ';') : () => 'missing';
+  for (const q of ['what about motive makes it an appealing place to work', 'what attracted you to this role', 'what excites you about stripe']) eq('"' + q + '" is answered as why us', t(q), true);
+  for (const q of ['what is your notice period', 'what are your hobbies and interests outside work', 'what was your most complex project']) eq('"' + q + '" is not', t(q), false);
+}
+{ // Lever empties its location box on blur and searches half a second after a keydown
+  const a = lines.findIndex((l) => l.startsWith('  async function leverLocation(')), f = lines.slice(a, lines.findIndex((l, i) => i > a && l === '  }')).join('\n');
+  eq('Lever: the city is typed without leaving the box', a > 0 && !/nativeSet\(el/.test(f) && /'keydown'/.test(f), true);
+  eq('"please specify" never gets your town', /please\.\?specify\|other\.\?please\/\.test\(l\)\) return '';/.test(src), true);
+}
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

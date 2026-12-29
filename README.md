@@ -5702,6 +5702,12 @@ On 1.28.0, these pass:
 - the leave-page test, 11/11;
 - the DOM units, 26/26, 4/4, 2/2 and 14/14.
 
+## v18.06 — Found by running it alone on live forms (29 Dec 2026)
+
+- Lever: a required "Current location" stayed empty. Lever empties the box when it loses focus and only searches on a keydown; the city is now typed the way Lever listens for, and "Dublin, IRL" is picked.
+- "What about <company> makes it an appealing place to work?" was "N/A"; it is answered as "why us?".
+- "If you selected Other, could you please specify?" got your town; it is left alone.
+
 ## v18.05 — Location boxes get your city (29 Dec 2026)
 
 - A location question gets "Dublin, Ireland", not the postal town "Lucan, Ireland": text boxes, Greenhouse, Lever, Ashby, SmartRecruiters and Workable lists. A postal address, with its street and postcode boxes, keeps Lucan.
