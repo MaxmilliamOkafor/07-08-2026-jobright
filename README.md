@@ -5702,6 +5702,13 @@ On 1.28.0, these pass:
 - the leave-page test, 11/11;
 - the DOM units, 26/26, 4/4, 2/2 and 14/14.
 
+## v18.12 — "Create Account" on Workday is Create Account (30 Dec 2026)
+
+- Workday lays an invisible cover over some buttons. When something else lay over the page, a click on "Create Account"
+  took the first cover it found, the one over "Sign In", and signed in instead, again and again. A cover is now pressed only when it lies
+  over that very button.
+- Test `tests/v18012.test.js`.
+
 ## v18.11 — Bound by no agreement (29 Dec 2026)
 
 - Every wording of "are you bound by a confidentiality, patent, non-compete... agreement?" is answered No, and

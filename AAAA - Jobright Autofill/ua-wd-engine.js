@@ -731,8 +731,9 @@
     const x = r.left + r.width / 2;
     const y = r.top + r.height / 2;
     let target = document.elementFromPoint(x, y) ?? el;
-    const filter = el.parentElement?.querySelector(sel("clickFilter"));
-    if (!(el.contains(target) || target === filter)) target = filter && isVisible(filter) ? filter : el;
+    const over = (f) => { const b = f.getBoundingClientRect(); return isVisible(f) && x >= b.left && x <= b.right && y >= b.top && y <= b.bottom; };
+    const filter = el.parentElement ? qa(sel("clickFilter"), el.parentElement).find(over) : null;
+    if (!(el.contains(target) || target === filter)) target = filter ?? el;
     const opts = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0 };
     target.dispatchEvent(new PointerEvent("pointerover", opts));
     target.dispatchEvent(new PointerEvent("pointerdown", opts));

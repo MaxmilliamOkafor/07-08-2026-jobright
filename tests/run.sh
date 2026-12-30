@@ -169,6 +169,9 @@ node tests/v18009.test.js "$EXT" || fails=$((fails + 1))
 node tests/v18010.test.js "$EXT" || fails=$((fails + 1))
 node tests/v18011.test.js "$EXT" || fails=$((fails + 1))
 
+step "A Workday click presses its own button"
+node tests/v18012.test.js "$EXT" || fails=$((fails + 1))
+
 step "Queue engine (service worker)"
 node tests/orchestrator.test.js "$EXT/ua-orchestrator.js" || fails=$((fails + 1))
 
